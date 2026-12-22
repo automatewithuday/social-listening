@@ -1,0 +1,75 @@
+"""The only path to Treg. Every call: cap check -> HTTP -> ledger row (success or failure).
+
+HTTP shape (confirmed live, step 1): POST https://treg.to/call/<endpoint_id> with a JSON body, or GET with query
+params for GET endpoints. Header x-treg-token. The charge comes back in the x-treg-cost-micro response header.
+"""
+import json
+import os
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from . import db as dbm
+
+BASE = "https://treg.to/call/"
+PER_CALL_CAP_USD = 0.01
+
+# Estimated USD per call, read from the Treg catalog on 17 Dec 2026. The ledger stores the real charge.
+PRICES = {
+    "getxapi.x.search.posts": 0.00033,
+    "getxapi.x.post.comments": 0.00033,
+    "getxapi.x.post.reposters": 0.00033,
+    "scrapecreators.x.v1-linkedin-search-posts": 0.00188,
+    "crawl4ai.reddit.search.posts": 0.0009,
+    "tikhub.x.linkedin-web-v2-get-user-posts": 0.001,
+    "harvestapi.linkedin.post.reactions": 0.004,
+    "crawl4ai.linkedin.post.comments": 0.00135,
+}
+assert all(p <= PER_CALL_CAP_USD for p in PRICES.values()), "an endpoint is priced above the per-call cap"
+GET_ENDPOINTS = {
+    "getxapi.x.search.posts", "getxapi.x.post.comments", "getxapi.x.post.reposters",
+    "scrapecreators.x.v1-linkedin-search-posts", "tikhub.x.linkedin-web-v2-get-user-posts", "harvestapi.linkedin.post.reactions",
+}
+
+
+class CapHit(Exception):
+    pass
+
+
+class TregError(Exception):
+    pass
+
+
+def _http(endpoint: str, params: dict) -> tuple[bytes, float]:
+    headers = {"x-treg-token": os.environ["TREG_API_KEY"], "content-type": "application/json"}
+    if endpoint in GET_ENDPOINTS:
+        req = urllib.request.Request(BASE + endpoint + "?" + urllib.parse.urlencode(params), headers=headers)
+    else:
+        req = urllib.request.Request(BASE + endpoint, data=json.dumps(params).encode(), headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=60) as res:
+            return res.read(), int(res.headers.get("x-treg-cost-micro", 0)) / 1e6
+    except urllib.error.HTTPError as e:
+        cost = int(e.headers.get("x-treg-cost-micro", 0)) / 1e6
+        if e.code == 404:  # "no posts found" from a search provider: an empty answer, not a failure
+            return b"{}", cost
+        raise TregError(f"{endpoint}: HTTP {e.code} {e.read()[:300]!r}", cost) from None
+
+
+def call(db, brand: str, cap_usd: float, endpoint: str, params: dict, http=_http) -> dict:
+    """Returns the parsed JSON body. Raises CapHit before spending past the brand's daily cap."""
+    estimate = PRICES[endpoint]
+    spent = dbm.spent_today(db, brand)
+    params_json = json.dumps(params, sort_keys=True)
+    if spent + estimate > cap_usd:
+        dbm.record_call(db, brand, endpoint, params_json, 0, "cap_hit", 0)
+        raise CapHit(f"{brand}: spent ${spent:.4f} today, cap ${cap_usd:.2f}; polling stopped until midnight")
+    t0 = time.monotonic()
+    try:
+        raw, cost = http(endpoint, params)
+    except TregError as e:
+        dbm.record_call(db, brand, endpoint, params_json, e.args[1] if len(e.args) > 1 else estimate, "error", int((time.monotonic() - t0) * 1000))
+        raise
+    dbm.record_call(db, brand, endpoint, params_json, cost, "ok", int((time.monotonic() - t0) * 1000))
+    return json.loads(raw)

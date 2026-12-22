@@ -1,0 +1,14 @@
+# What the system watches for one brand. Copy this file to brands/<name>.toml and edit it.
+# Every *.toml in brands/ is loaded; pick one with --brand <name>. Your real brand files are gitignored.
+name = "example"
+x_handle = "examplebrand"
+daily_cap_usd = 1.50          # treg spend per local day; polling stops when it is reached
+alert_max_age_days = 14       # a post older than this is stored and tagged but never alerted
+
+brand_terms = ["example brand", "@examplebrand"]
+competitors = ["rival one", "rival two"]
+pain_words  = ["landing in spam", "deliverability", "email warmup"]
+
+[watchlist]
+x = []          # X handles without the @, e.g. "coldemailchris"
+linkedin = []   # LinkedIn profile slugs, e.g. "williamhgates" from linkedin.com/in/williamhgates

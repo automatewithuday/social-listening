@@ -1,0 +1,8 @@
+[project]
+name = "listening"
+version = "0.1.0"
+description = "Watches X, LinkedIn and Reddit for a brand; Haiku tags every post, Slack gets the ones that need a reply"
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic>=2.14.4",
+]
