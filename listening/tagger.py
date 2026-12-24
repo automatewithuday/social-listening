@@ -194,7 +194,12 @@ def tag_untagged(db, cfg, ask, log=print) -> int:
         if not rows:
             return done
         ids = {r["id"] for r in rows}
-        for t in ask(system_prompt(cfg), rows):
+        try:
+            tagged = ask(system_prompt(cfg), rows)
+        except Exception as e:  # model or key trouble: leave these rows untagged for the next tick, let alerts and harvest run
+            log(f"tagging failed, {len(rows)} posts left for the next tick: {str(e)[:200]}")
+            return done
+        for t in tagged:
             if t.id not in ids:
                 continue
             draft = t.draft_reply.strip() if t.tag in ALERT_TAGS else ""
