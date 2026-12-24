@@ -149,3 +149,12 @@ class TursoRetry(unittest.TestCase):
         finally:
             __import__("time").sleep = orig
         self.assertEqual(len(made), 2)  # first session died, second answered
+
+
+class StrictSchema(unittest.TestCase):
+    def test_every_object_closed(self):
+        from listening.tagger import DraftBatch, TaggedBatch, _strict
+        for m in (DraftBatch, TaggedBatch):
+            s = _strict(m.model_json_schema())
+            objs = [s] + [d for d in s.get("$defs", {}).values() if d.get("type") == "object"]
+            self.assertTrue(all(o.get("additionalProperties") is False for o in objs), m.__name__)

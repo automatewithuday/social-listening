@@ -79,9 +79,22 @@ def claude(system: str, user: str, schema: dict | None = None) -> dict:
     return res
 
 
+def _strict(schema):
+    """The API needs additionalProperties: false on every object; Pydantic's schema leaves it out."""
+    if isinstance(schema, dict):
+        if schema.get("type") == "object":
+            schema.setdefault("additionalProperties", False)
+        for v in schema.values():
+            _strict(v)
+    elif isinstance(schema, list):
+        for v in schema:
+            _strict(v)
+    return schema
+
+
 def _claude_api(system: str, user: str, schema: dict | None) -> dict:
     import anthropic
-    kw = {"output_config": {"effort": "low", **({"format": {"type": "json_schema", "schema": schema}} if schema else {})}}
+    kw = {"output_config": {"effort": "low", **({"format": {"type": "json_schema", "schema": _strict(schema)}} if schema else {})}}
     r = anthropic.Anthropic().messages.create(model=MODEL, max_tokens=8000, system=system, messages=[{"role": "user", "content": user}], **kw)
     if r.stop_reason != "end_turn":
         raise RuntimeError(f"claude api: stop_reason {r.stop_reason}")
