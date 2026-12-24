@@ -10,6 +10,7 @@ export const tick = schedules.task({
     const r = await python.runScript("./run.py", ["--brand", "inboxkit", "tick"], { env: process.env as Record<string, string> });
     console.log(r.stdout);
     if (r.stderr) console.error(r.stderr);
+    if (r.exitCode !== 0) throw new Error(`tick exited ${r.exitCode}: ${r.stderr.slice(-1500)}`); // a Python crash must show as a failed run
     return { tail: r.stdout.slice(-2000) };
   },
 });
