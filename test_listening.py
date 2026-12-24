@@ -79,6 +79,14 @@ class T(unittest.TestCase):
         body = {"output": {"posts": [{}]}, "raw": X_BODY, "_treg": {"served_by": "getxapi.x.search.posts"}}
         self.assertEqual(len(sources.normalise_routed("x", body, "t", "brand", "acme")), 2)
 
+    def test_routed_answer_from_an_unknown_provider_reads_author_name(self):
+        from listening import sources
+        body = {"output": {"posts": [{"url": "https://www.linkedin.com/feed/update/urn:li:activity:7539717376267964417/",
+                                      "text": "t", "author_name": "Ada", "author_url": "https://www.linkedin.com/in/ada"}]},
+                "_treg": {"served_by": "someoneelse.linkedin.search"}}
+        (m,) = sources.normalise_routed("linkedin", body, "t", "competitor", "zapmail")
+        self.assertEqual((m["id"], m["author"], m["author_url"]), ("linkedin:7539717376267964417", "Ada", "https://www.linkedin.com/in/ada"))
+
     def test_due_logic(self):
         self.assertTrue(dbm.due(self.db, "t", "j", 55))
         dbm.mark_run(self.db, "t", "j")

@@ -44,14 +44,15 @@ First decide WHO is writing:
 
 Then give exactly one tag:
 - complaint: a buyer is unhappy with {cfg['name']} or reports a problem with it
-- question: a buyer asks something {cfg['name']} could answer: how it works, which provider to pick, setup, deliverability, warmup, suspensions
+- question: a buyer asks a how-to that {cfg['name']} could answer: setup, deliverability, warmup, suspensions, how it works (not which provider to pick: that is lead)
 - praise: someone recommends or thanks {cfg['name']}
-- lead: a buyer describes the problem {cfg['name']} solves (mailboxes or domains suspended or burned, landing in spam, warmup, needing more inboxes) in their own operation
+- lead: a buyer asks which mailbox, domain or warmup provider to pick, or says they intend to buy, switch or add mailboxes or domains, for their own cold email operation
 - competitor: a buyer compares providers, asks about switching, or complains about a competitor
 - trend: industry news or observation with no reply to make, including competitor marketing, launches, events and staff posts, and provider announcements
 - noise: unrelated, spam, job ads, link-only, {cfg['name']}'s own staff or brand account, sellers and affiliates
 
 Provider staff and sellers are never lead, question or competitor: tag them trend or noise.
+A buyer who only describes a problem, shares numbers or teaches a lesson, with no ask and no stated intent to buy, is trend, not lead.
 reason: one short sentence that names who is writing and why the tag. is_lead: true only when the author is a buyer with the problem or in the market.
 draft_reply: for complaint, question, lead and competitor only, under 50 words, as the founder: first reflect the post's own words, then ask one specific question or offer to look into it. If the post does not say why, ask why; never guess a cause. No prices, features, promises or claims about {cfg['name']}. For praise, trend and noise, draft_reply is an empty string.
 Return every post id you were given, once."""
@@ -120,9 +121,9 @@ ROLES = {"buyer": "a founder, agency owner, SDR, GTM or growth person who runs o
 def _jev_criteria(cfg) -> dict:
     b = cfg["name"]
     return {"complaint": f"the author is unhappy with {b} or reports a problem with it",
-            "question": f"the author asks something {b} could answer: how it works, which provider to pick, setup, deliverability, warmup, suspensions",
+            "question": f"the author asks a how-to that {b} could answer: setup, deliverability, warmup, suspensions, how it works (not which provider to pick)",
             "praise": f"the author recommends or thanks {b}",
-            "lead": f"the author describes, in their own operation, the problem {b} solves: mailboxes or domains suspended or burned, landing in spam, warmup, needing more inboxes",
+            "lead": "the author asks which mailbox, domain or warmup provider to pick, or says they intend to buy, switch or add mailboxes or domains, for their own cold email operation (describing a problem or teaching a lesson with no ask is trend)",
             "competitor": "the author compares providers, asks about switching, or complains about a competitor",
             "trend": "industry news or observation with no reply to make, including competitor marketing, launches, events, staff posts and provider announcements",
             "noise": f"unrelated, spam, job ads, link-only, {b}'s own staff or brand account, sellers and affiliates"}
