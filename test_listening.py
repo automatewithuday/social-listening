@@ -129,3 +129,23 @@ class Cascade(unittest.TestCase):
         self.assertEqual(asked, ["a"])                       # Sonnet only drafts for the alert-worthy post
         self.assertTrue(out["a"].is_lead and out["a"].draft_reply.startswith("Burned"))
         self.assertEqual((out["b"].tag, out["b"].draft_reply, out["b"].is_lead), ("trend", "", False))
+
+
+class TursoRetry(unittest.TestCase):
+    def test_reconnects_on_expired_stream(self):
+        from listening.db import _Retrying
+        made = []
+        class Conn:
+            def __init__(self, n): self.n = n
+            def execute(self, sql, p=()):
+                if self.n == 0: raise RuntimeError("HTTP status 404: stream not found: abc")
+                return ("ok", sql)
+        def factory():
+            made.append(1); return Conn(len(made) - 1)
+        import listening.db as d; d.time = __import__("time")
+        orig = __import__("time").sleep; __import__("time").sleep = lambda s: None
+        try:
+            self.assertEqual(_Retrying(factory).execute("select 1"), ("ok", "select 1"))
+        finally:
+            __import__("time").sleep = orig
+        self.assertEqual(len(made), 2)  # first session died, second answered
