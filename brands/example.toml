@@ -5,9 +5,14 @@ x_handle = "examplebrand"
 daily_cap_usd = 1.50          # treg spend per local day; polling stops when it is reached
 alert_max_age_days = 14       # a post older than this is stored and tagged but never alerted
 
-brand_terms = ["example brand", "@examplebrand"]
-competitors = ["rival one", "rival two"]
+what = "sells mailboxes and sending domains for cold email"   # one line the tagger reads
+brand_terms = ["examplebrand", "@examplebrand"]               # searched on every platform
+brand_patterns = ["examplebrand", "example brand"]            # a post whose text contains one of these is a brand mention: never noise, always in Slack
+competitors = ["rival one", "rival two"]                      # searched hourly
+also_competitors = []                                         # treated as competitors when read, not searched
 pain_words  = ["landing in spam", "deliverability", "email warmup"]
+# Reddit pain and competitor searches are kept only inside these subreddits; brand searches are kept anywhere. Empty = keep all.
+reddit_subreddits = ["Coldemailing", "EmailOutreach", "emaildeliverability"]
 
 [watchlist]
 x = []          # X handles without the @, e.g. "coldemailchris"
