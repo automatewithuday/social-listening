@@ -3,13 +3,13 @@
 Full walkthrough: [martechs.io/playbooks/social-listening](https://martechs.io/playbooks/social-listening?utm_source=github&utm_medium=referral&utm_campaign=readme&utm_content=social-listening)
 
 Watches X, LinkedIn and Reddit for a brand, its competitors, the buyer's pain words and a watchlist of people. Every new post is
-tagged by Claude Haiku; anything that needs a reply lands in Slack with a draft. Authors and engagers are kept as leads in SQLite.
+tagged by Claude Sonnet; anything that needs a reply lands in Slack with a draft. Authors and engagers are kept as leads in SQLite.
 Runs on this Mac every 10 minutes through launchd. Nothing is ever posted, replied or sent on anyone's behalf.
 
 ## Setup
 
 ```
-cp .env.example .env            # fill in TREG_API_KEY and SLACK_WEBHOOK_URL; Haiku runs through the claude CLI on the Claude subscription
+cp .env.example .env            # fill in TREG_API_KEY and SLACK_WEBHOOK_URL; Sonnet runs through the claude CLI on the Claude subscription
 uv sync
 uv run python -m unittest test_listening.py                      # offline checks
 uv run --env-file .env python -m listening doctor                # keys, config, spend
@@ -29,11 +29,43 @@ Copy `brands/example.toml` to `brands/<name>.toml` and fill in brand terms, comp
 
 1. Poll. X brand terms every tick. Competitors, pain words, LinkedIn, Reddit and the watchlist once an hour.
 2. Dedupe. `mentions.id` is `platform:post_id`; a post seen before is skipped.
-3. Tag. Haiku reads 20 posts a call: complaint, question, praise, lead, competitor, trend or noise, with a reason and a draft reply.
+3. Tag. With `TYPESAFE_API_KEY` set, Jev (TypeSafe System One, typed judgments, about $0.00002 a post) decides author role, tag
+   and lead flag for every post, and Sonnet drafts replies only for complaint, question, lead and competitor posts. Without it,
+   Sonnet reads 20 posts a call and does both. Sonnet runs on the claude CLI (subscription) unless `ANTHROPIC_API_KEY` is set.
 4. Alert. One Slack message per complaint, question, lead or competitor post, with the link and the draft.
 5. Harvest. Repliers and reposters (X), reactions and comments (LinkedIn) of alerted posts go to `engagers`. Reddit has no cheap endpoint.
 
 At 7 in the morning, one five-line note on what the market said yesterday.
+
+## Running in the cloud (Trigger.dev)
+
+launchd only fires while the Mac is awake. `trigger.config.ts` and `src/trigger/tick.ts` run the same tick every 10 minutes on
+Trigger.dev through its Python extension (`run.py` is the entry; `requirements.txt` is exported from `uv.lock`). The cloud machine
+has no subscription login and no persistent disk, so it needs `ANTHROPIC_API_KEY` and Turso (hosted SQLite, same schema and
+queries) instead of `data/listening.db`. Keys for the cloud go in the Trigger.dev dashboard, not in `.env`; `.env` is only read by
+local `uv run --env-file .env` commands.
+
+```
+brew install tursodatabase/tap/turso && turso auth login
+turso db create listening --tursodb && turso db show listening     # URL
+turso db tokens create listening                                    # token
+npm install && npx trigger.dev@latest login
+# set the project ref in trigger.config.ts; in the dashboard set: TREG_API_KEY SLACK_WEBHOOK_URL ANTHROPIC_API_KEY TYPESAFE_API_KEY
+#   TURSO_DATABASE_URL TURSO_AUTH_TOKEN TZ=Asia/Kolkata
+npx trigger.dev@latest dev        # schedules fire locally while this runs
+npx trigger.dev@latest deploy
+```
+
+To copy the mentions already on this Mac into Turso once: `uv run --env-file .env python -m listening migrate` with the two Turso
+variables in `.env` for that one run.
+
+## Treg routing
+
+Each search is pinned to the cheapest provider with the best uptime (`listening/treg.py` PRICES). If that provider errors, the
+same search runs once through the Treg Smart Router (`treg.<platform>.search.posts`) with the failed provider excluded and
+`X-Treg-Route-Max-Cost` at the per-call cap. Router Pro and Flash only differ on people lookups (email, phone, profile); none
+of this tool's jobs has two routes. If engagers are ever enriched to emails, that happens in the outbound pipeline on the
+routed `treg.people.email.find` (Pro), not here.
 
 ## Spend
 

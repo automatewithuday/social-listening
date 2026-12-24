@@ -1,0 +1,6 @@
+{
+  "name": "listening-trigger",
+  "private": true,
+  "scripts": { "dev": "npx trigger.dev@latest dev", "deploy": "npx trigger.dev@latest deploy" },
+  "dependencies": { "@trigger.dev/sdk": "^4", "@trigger.dev/python": "^4" }
+}

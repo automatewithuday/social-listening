@@ -11,6 +11,12 @@ SEARCH = {
     "linkedin": lambda term: ("scrapecreators.x.v1-linkedin-search-posts", {"query": term, "date_posted": "last-week"}),
     "reddit": lambda term: ("crawl4ai.reddit.search.posts", {"query": term, "sort": "new", "limit": 25}),
 }
+# Smart Router fallback per platform: the routed id and the params it takes
+ROUTED = {
+    "x": lambda term: ("treg.x.search.posts", {"q": _x_query(term)}),
+    "linkedin": lambda term: ("treg.linkedin.search.posts", {"q": term, "date_posted": "last-week"}),
+    "reddit": lambda term: ("treg.reddit.search.posts", {"q": term, "sort": "new"}),
+}
 WATCH = {
     "x": lambda handle: ("getxapi.x.search.posts", {"q": f"from:{handle.lstrip('@')} -filter:replies", "product": "Latest"}),
     "linkedin": lambda slug: ("tikhub.x.linkedin-web-v2-get-user-posts", {"url": f"https://www.linkedin.com/in/{slug.rstrip('/').split('/')[-1]}/"}),
@@ -40,6 +46,33 @@ def _base(brand, platform, list_, term, **f) -> dict:
 
 def normalise(platform: str, body: dict, brand: str, list_: str, term: str) -> list[dict]:
     return {"x": _x, "linkedin": _linkedin, "linkedin_user": _linkedin_user, "reddit": _reddit}[platform](body, brand, list_, term)
+
+
+# provider prefix -> the normaliser that reads its raw rows (used when the router served one we already know)
+RAW_BY_PROVIDER = {"getxapi": "x", "scrapecreators": "linkedin", "crawl4ai": "reddit"}
+
+
+def normalise_routed(platform: str, body: dict, brand: str, list_: str, term: str) -> list[dict]:
+    """A routed answer is {output: {posts: [...]}, raw, _treg: {served_by}}. Known provider: read its raw rows with the
+    normaliser we already trust. Anyone else: read the common fields off output.posts."""
+    served = str((body.get("_treg") or {}).get("served_by") or "")
+    prov = served.split(".")[0]
+    if RAW_BY_PROVIDER.get(prov) == platform and isinstance(body.get("raw"), dict):
+        return normalise(platform, body["raw"], brand, list_, term)
+    out = []
+    for p in ((body.get("output") or {}).get("posts") or []):
+        url = p.get("url") or p.get("link") or ""
+        pid = p.get("id") or (re.search(r"(\d{8,})", url).group(1) if re.search(r"(\d{8,})", url) else hashlib.sha1(url.encode()).hexdigest()[:16])
+        if not url and not p.get("id"):
+            continue
+        a = p.get("author") if isinstance(p.get("author"), dict) else {}
+        author = a.get("name") or a.get("username") or a.get("userName") or (p.get("author") if isinstance(p.get("author"), str) else None)
+        author_url = a.get("url") or (f"https://x.com/{author}" if platform == "x" and author else None)
+        text = p.get("text") or p.get("description") or p.get("title") or ""
+        out.append(_base(brand, platform, list_, term, id=f"{platform}:{pid}", author=author, author_url=author_url,
+                         author_followers=a.get("followers"), url=url, text=text,
+                         posted_at=_local(p.get("created_at") or p.get("created") or p.get("posted_at") or p.get("date"))))
+    return out
 
 
 def _x(body, brand, list_, term):
@@ -93,10 +126,19 @@ def _reddit(body, brand, list_, term):
     return out
 
 
-def search(db, cfg, platform, list_, term, http=None) -> list[dict]:
+def search(db, cfg, platform, list_, term, http=None, log=print) -> list[dict]:
+    """The pinned provider first (cheapest, best uptime, known shape). If it errors, the Smart Router once, with the
+    failed provider excluded and the whole waterfall capped at the per-call cap. CapHit always propagates."""
+    kw = {"http": http} if http else {}
     endpoint, params = SEARCH[platform](term)
-    body = treg.call(db, cfg["name"], cfg["daily_cap_usd"], endpoint, params, **({"http": http} if http else {}))
-    return normalise(platform, body, cfg["name"], list_, term)
+    try:
+        body = treg.call(db, cfg["name"], cfg["daily_cap_usd"], endpoint, params, **kw)
+        return normalise(platform, body, cfg["name"], list_, term)
+    except treg.TregError as e:
+        log(f"{endpoint} failed ({e.args[0][:80]}); trying the router")
+        routed, rparams = ROUTED[platform](term)
+        body = treg.call(db, cfg["name"], cfg["daily_cap_usd"], routed, rparams, headers={"x-treg-route-exclude": endpoint.split(".")[0]}, **kw)
+        return normalise_routed(platform, body, cfg["name"], list_, term)
 
 
 def watch(db, cfg, platform, handle, http=None) -> list[dict]:

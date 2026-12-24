@@ -4,3 +4,5 @@ data/
 __pycache__/
 brands/*.toml
 !brands/example.toml
+node_modules/
+.trigger/

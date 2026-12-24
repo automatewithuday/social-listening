@@ -13,7 +13,7 @@ def _poll(db, cfg, platform, list_, terms, http, log, kind="search") -> int:
     fetch = sources.search if kind == "search" else sources.watch
     for term in terms:
         try:
-            posts = fetch(db, cfg, platform, list_, term, http=http) if kind == "search" else fetch(db, cfg, platform, term, http=http)
+            posts = fetch(db, cfg, platform, list_, term, http=http, log=log) if kind == "search" else fetch(db, cfg, platform, term, http=http)
         except TregError as e:
             log(f"error {platform} {term!r}: {e.args[0]}")
             continue

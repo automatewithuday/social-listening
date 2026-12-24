@@ -1,6 +1,9 @@
-"""SQLite on disk. One connection per tick; the schema is applied on every connect (idempotent)."""
+"""SQLite on disk, or Turso (hosted SQLite over HTTP) when TURSO_DATABASE_URL is set: the cloud has no persistent disk.
+One connection per tick; the schema is applied on every connect (idempotent). Dates are computed here, not in SQL,
+so "today" is this process's local day (TZ) whatever clock the database server runs on."""
+import os
 import sqlite3
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 SCHEMA = Path(__file__).with_name("schema.sql").read_text()
@@ -10,7 +13,18 @@ def now() -> str:
     return datetime.now().isoformat(timespec="seconds")
 
 
-def connect(path: str = "data/listening.db") -> sqlite3.Connection:
+def today(days_ago: int = 0) -> str:
+    return (date.today() - timedelta(days=days_ago)).isoformat()
+
+
+def connect(path: str = "data/listening.db"):
+    url = os.environ.get("TURSO_DATABASE_URL")
+    if url and path != ":memory:":
+        import turso_serverless
+        db = turso_serverless.connect(url, auth_token=os.environ.get("TURSO_AUTH_TOKEN"))
+        db.row_factory = turso_serverless.Row
+        db.executescript(SCHEMA)
+        return db
     if path != ":memory:":
         Path(path).parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(path)
@@ -22,7 +36,7 @@ def connect(path: str = "data/listening.db") -> sqlite3.Connection:
 
 def spent_today(db, brand: str) -> float:
     row = db.execute(
-        "select coalesce(sum(cost_usd), 0) from calls where brand = ? and created_at >= date('now', 'localtime')", (brand,)
+        "select coalesce(sum(cost_usd), 0) from calls where brand = ? and created_at >= ?", (brand, today())
     ).fetchone()
     return float(row[0])
 
@@ -60,6 +74,6 @@ def mark_run(db, brand: str, job: str) -> None:
 
 def ran_today(db, brand: str, job: str) -> bool:
     row = db.execute(
-        "select 1 from jobs where brand = ? and job = ? and last_run_at >= date('now', 'localtime')", (brand, job)
+        "select 1 from jobs where brand = ? and job = ? and last_run_at >= ?", (brand, job, today())
     ).fetchone()
     return row is not None

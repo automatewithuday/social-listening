@@ -21,13 +21,21 @@ LI_BODY = {"posts": [{"url": "https://www.linkedin.com/posts/x_activity-777-ab",
 RD_BODY = {"rows": [{"id": "r1", "author": "red", "created": "2026-12-09T08:00:00Z", "title": "How does acme work?", "text": "", "url": "https://reddit.com/r/a/r1"}]}
 
 
-class FakeHttp:
-    def __init__(self):
-        self.calls = []
+ROUTED_X = {"output": {"posts": [{"id": "9", "url": "https://x.com/z/status/9", "text": "inboxkit vs zapmail?", "author": {"name": "zed", "url": "https://x.com/zed"}, "created_at": "2026-12-15T10:00:00Z"}]},
+            "raw": {}, "_treg": {"served_by": "anyapi.x.search.posts"}}
 
-    def __call__(self, endpoint, params):
-        self.calls.append((endpoint, params))
-        body = {"getxapi.x.search.posts": X_BODY, "scrapecreators.x.v1-linkedin-search-posts": LI_BODY, "crawl4ai.reddit.search.posts": RD_BODY}.get(endpoint, {})
+
+class FakeHttp:
+    def __init__(self, fail=()):
+        self.calls = []
+        self.fail = set(fail)
+
+    def __call__(self, endpoint, params, headers=None):
+        self.calls.append((endpoint, params, headers))
+        if endpoint in self.fail:
+            raise treg.TregError(f"{endpoint}: HTTP 500 boom", 0)
+        body = {"getxapi.x.search.posts": X_BODY, "scrapecreators.x.v1-linkedin-search-posts": LI_BODY, "crawl4ai.reddit.search.posts": RD_BODY,
+                "treg.x.search.posts": ROUTED_X}.get(endpoint, {})
         return json.dumps(body).encode(), treg.PRICES[endpoint]
 
 
@@ -48,7 +56,7 @@ class T(unittest.TestCase):
         self.assertEqual(n2, 0)
         self.assertEqual(len(self.http.calls) - calls1, 1)  # only the X brand search runs on the second tick
         self.assertEqual(self.db.execute("select count(*) from calls where status = 'ok'").fetchone()[0], len(self.http.calls))
-        self.assertAlmostEqual(dbm.spent_today(self.db, "t"), sum(treg.PRICES[e] for e, _ in self.http.calls))
+        self.assertAlmostEqual(dbm.spent_today(self.db, "t"), sum(treg.PRICES[c[0]] for c in self.http.calls))
 
     def test_cap_stops_polling_and_writes_a_ledger_row(self):
         cfg = {**CFG, "daily_cap_usd": 0.0005}
@@ -56,6 +64,20 @@ class T(unittest.TestCase):
             tick.poll(self.db, cfg, http=self.http)  # the first X call fits ($0.00033), the second would pass the cap
         self.assertEqual(self.db.execute("select count(*) from calls where status = 'cap_hit'").fetchone()[0], 1)
         self.assertEqual(len(self.http.calls), 1)
+
+    def test_router_fallback_when_the_pinned_provider_errors(self):
+        http = FakeHttp(fail={"getxapi.x.search.posts"})
+        from listening import sources
+        posts = sources.search(self.db, CFG, "x", "brand", "acme", http=http, log=lambda s: None)
+        self.assertEqual([p["id"] for p in posts], ["x:9"])
+        self.assertEqual([c[0] for c in http.calls], ["getxapi.x.search.posts", "treg.x.search.posts"])
+        self.assertEqual(http.calls[1][2], {"x-treg-route-exclude": "getxapi"})
+        self.assertEqual([r[0] for r in self.db.execute("select status from calls order by id")], ["error", "ok"])
+
+    def test_routed_answer_from_a_known_provider_uses_its_raw_rows(self):
+        from listening import sources
+        body = {"output": {"posts": [{}]}, "raw": X_BODY, "_treg": {"served_by": "getxapi.x.search.posts"}}
+        self.assertEqual(len(sources.normalise_routed("x", body, "t", "brand", "acme")), 2)
 
     def test_due_logic(self):
         self.assertTrue(dbm.due(self.db, "t", "j", 55))
@@ -89,3 +111,21 @@ class T(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Cascade(unittest.TestCase):
+    def test_jev_then_sonnet(self):
+        from listening.tagger import Judged, ask_cascade
+        rows = [{"id": "a", "text": "my domains got burned", "author": "u1", "platform": "x", "list": "pain", "term": "x"},
+                {"id": "b", "text": "we built warmup", "author": "acmeteam", "platform": "x", "list": "brand", "term": "acme"}]
+        judged = [Judged(id="a", role="buyer", role_p=0.9, tag="lead", tag_p=0.8, in_market=0.7),
+                  Judged(id="b", role="provider_staff", role_p=0.95, tag="trend", tag_p=0.6, in_market=0.1)]
+        asked = []
+        from listening.tagger import Draft
+        def draft(system, need, tags):
+            asked.extend(r["id"] for r in need)
+            return {"a": Draft(id="a", tag="lead", draft_reply="Burned how? Which provider were they on?")}
+        out = {t.id: t for t in ask_cascade("sys", rows, cfg=CFG, judge=lambda cfg, rows: judged, draft=draft)}
+        self.assertEqual(asked, ["a"])                       # Sonnet only drafts for the alert-worthy post
+        self.assertTrue(out["a"].is_lead and out["a"].draft_reply.startswith("Burned"))
+        self.assertEqual((out["b"].tag, out["b"].draft_reply, out["b"].is_lead), ("trend", "", False))

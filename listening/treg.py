@@ -25,6 +25,11 @@ PRICES = {
     "tikhub.x.linkedin-web-v2-get-user-posts": 0.001,
     "harvestapi.linkedin.post.reactions": 0.004,
     "crawl4ai.linkedin.post.comments": 0.00135,
+    # Treg Smart Router ids (one route each for these jobs): the fallback when a pinned provider errors.
+    # Price is the first provider's; X-Treg-Route-Max-Cost keeps the whole waterfall under the per-call cap.
+    "treg.x.search.posts": 0.00065,
+    "treg.reddit.search.posts": 0.0009,
+    "treg.linkedin.search.posts": 0.00188,
 }
 assert all(p <= PER_CALL_CAP_USD for p in PRICES.values()), "an endpoint is priced above the per-call cap"
 GET_ENDPOINTS = {
@@ -41,8 +46,10 @@ class TregError(Exception):
     pass
 
 
-def _http(endpoint: str, params: dict) -> tuple[bytes, float]:
-    headers = {"x-treg-token": os.environ["TREG_API_KEY"], "content-type": "application/json"}
+def _http(endpoint: str, params: dict, extra_headers: dict | None = None) -> tuple[bytes, float]:
+    headers = {"x-treg-token": os.environ["TREG_API_KEY"], "content-type": "application/json", **(extra_headers or {})}
+    if endpoint.startswith("treg."):  # a routed id: never past the per-call cap, whatever the waterfall tries
+        headers.setdefault("x-treg-route-max-cost", str(PER_CALL_CAP_USD))
     if endpoint in GET_ENDPOINTS:
         req = urllib.request.Request(BASE + endpoint + "?" + urllib.parse.urlencode(params), headers=headers)
     else:
@@ -57,7 +64,7 @@ def _http(endpoint: str, params: dict) -> tuple[bytes, float]:
         raise TregError(f"{endpoint}: HTTP {e.code} {e.read()[:300]!r}", cost) from None
 
 
-def call(db, brand: str, cap_usd: float, endpoint: str, params: dict, http=_http) -> dict:
+def call(db, brand: str, cap_usd: float, endpoint: str, params: dict, http=_http, headers: dict | None = None) -> dict:
     """Returns the parsed JSON body. Raises CapHit before spending past the brand's daily cap."""
     estimate = PRICES[endpoint]
     spent = dbm.spent_today(db, brand)
@@ -67,7 +74,7 @@ def call(db, brand: str, cap_usd: float, endpoint: str, params: dict, http=_http
         raise CapHit(f"{brand}: spent ${spent:.4f} today, cap ${cap_usd:.2f}; polling stopped until midnight")
     t0 = time.monotonic()
     try:
-        raw, cost = http(endpoint, params)
+        raw, cost = http(endpoint, params, headers) if headers else http(endpoint, params)
     except TregError as e:
         dbm.record_call(db, brand, endpoint, params_json, e.args[1] if len(e.args) > 1 else estimate, "error", int((time.monotonic() - t0) * 1000))
         raise

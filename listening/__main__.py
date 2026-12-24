@@ -35,20 +35,38 @@ def main(argv=None):
     s.add_argument("term")
     s.add_argument("--list", default="brand")
     t = sub.add_parser("tag", help="tag untagged mentions")
-    t.add_argument("--dry-run", action="store_true", help="print what Haiku returns, change nothing")
+    t.add_argument("--dry-run", action="store_true", help="print what the model returns, change nothing")
     sub.add_parser("morning", help="send the morning note now")
     sub.add_parser("doctor", help="check keys, config, database, today's spend")
+    sub.add_parser("migrate", help="copy the local SQLite file into Turso (TURSO_DATABASE_URL), once; existing rows are kept")
     a = ap.parse_args(argv)
 
     cfg = brand(a.brand)
     db = dbm.connect(a.db)
     log = lambda s: print(f"[{dbm.now()}] {cfg['name']}: {s}", flush=True)
 
+    if a.cmd == "migrate":
+        if not os.environ.get("TURSO_DATABASE_URL"):
+            sys.exit("set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN first")
+        import sqlite3
+        src = sqlite3.connect(a.db)
+        src.row_factory = sqlite3.Row
+        for table in ("mentions", "engagers", "calls", "jobs"):
+            rows = src.execute(f"select * from {table}").fetchall()
+            if rows:
+                cols = rows[0].keys()
+                db.executemany(f"insert or ignore into {table} ({', '.join(cols)}) values ({', '.join('?' * len(cols))})", [tuple(r) for r in rows])
+                db.commit()
+            print(f"{table}: {len(rows)} rows copied")
+        return
+
     if a.cmd == "doctor":
-        for k in ("TREG_API_KEY", "SLACK_WEBHOOK_URL"):
-            print(f"{k}: {'set' if os.environ.get(k) else 'MISSING'}")
+        print(f"database: {'Turso ' + os.environ['TURSO_DATABASE_URL'] if os.environ.get('TURSO_DATABASE_URL') else a.db}")
+        for k in ("TREG_API_KEY", "SLACK_WEBHOOK_URL", "TYPESAFE_API_KEY", "ANTHROPIC_API_KEY"):
+            print(f"{k}: {'set' if os.environ.get(k) else 'not set'}")
         import shutil
-        print(f"claude CLI (Haiku via subscription): {shutil.which('claude') or 'MISSING'}")
+        print(f"tagging: {'Jev then Sonnet' if os.environ.get('TYPESAFE_API_KEY') else 'Sonnet only'}; "
+              f"Sonnet via {'API key' if os.environ.get('ANTHROPIC_API_KEY') else 'claude CLI on subscription (' + (shutil.which('claude') or 'MISSING') + ')'}")
         print(f"brand: {cfg['name']}  cap ${cfg['daily_cap_usd']:.2f}  spent today ${dbm.spent_today(db, cfg['name']):.4f}")
         n = db.execute("select count(*), sum(tag is null), sum(alerted_at is not null) from mentions where brand = ?", (cfg["name"],)).fetchone()
         print(f"mentions: {n[0]} total, {n[1] or 0} untagged, {n[2] or 0} alerted")
@@ -64,7 +82,10 @@ def main(argv=None):
         print(f"{len(posts)} posts, ${row['cost_usd']:.5f}, {row['ms']} ms, {row['status']}; today ${dbm.spent_today(db, cfg['name']):.4f}")
         return
 
-    ask = tagger.ask_haiku
+    ask = tagger.ask_model
+    if os.environ.get("TYPESAFE_API_KEY"):
+        from functools import partial
+        ask = partial(tagger.ask_cascade, cfg=cfg)
     send = slack_post
     if not os.environ.get("SLACK_WEBHOOK_URL"):
         log("SLACK_WEBHOOK_URL not set: alerts are printed here, not sent")
