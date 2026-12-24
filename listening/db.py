@@ -20,8 +20,10 @@ def today(days_ago: int = 0) -> str:
 def connect(path: str = "data/listening.db"):
     url = os.environ.get("TURSO_DATABASE_URL")
     if url and path != ":memory:":
+        import socket
         import turso_serverless
-        db = turso_serverless.connect(url, auth_token=os.environ.get("TURSO_AUTH_TOKEN"))
+        socket.setdefaulttimeout(30)  # ponytail: turso_serverless opens urllib without a timeout; process-wide default, Treg sets its own
+        db = _Retrying(turso_serverless.connect(url, auth_token=os.environ.get("TURSO_AUTH_TOKEN")))
         db.row_factory = turso_serverless.Row
         db.executescript(SCHEMA)
         return db
@@ -32,6 +34,37 @@ def connect(path: str = "data/listening.db"):
     db.execute("pragma journal_mode=wal")
     db.executescript(SCHEMA)
     return db
+
+
+class _Retrying:
+    """Every statement to Turso is one HTTP request; a tick makes hundreds. One timeout must not kill the tick.
+    Retries execute/executemany/executescript/commit three times with a short backoff. Statements are idempotent
+    here (insert or ignore / replace, updates by id), so a retry after a lost response is safe."""
+
+    def __init__(self, conn):
+        self._c = conn
+
+    def __getattr__(self, name):
+        attr = getattr(self._c, name)
+        if name not in ("execute", "executemany", "executescript", "commit"):
+            return attr
+
+        def call(*a, **kw):
+            import time
+            for attempt in range(3):
+                try:
+                    return attr(*a, **kw)
+                except Exception as e:  # turso_serverless.OperationalError on timeouts and 5xx
+                    if attempt == 2 or "timed out" not in str(e) and "HTTP status 5" not in str(e):
+                        raise
+                    time.sleep(2 * (attempt + 1))
+        return call
+
+    def __setattr__(self, name, value):
+        if name == "_c":
+            object.__setattr__(self, name, value)
+        else:
+            setattr(self._c, name, value)
 
 
 def spent_today(db, brand: str) -> float:

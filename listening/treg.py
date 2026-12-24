@@ -62,6 +62,8 @@ def _http(endpoint: str, params: dict, extra_headers: dict | None = None) -> tup
         if e.code == 404:  # "no posts found" from a search provider: an empty answer, not a failure
             return b"{}", cost
         raise TregError(f"{endpoint}: HTTP {e.code} {e.read()[:300]!r}", cost) from None
+    except (urllib.error.URLError, TimeoutError, OSError) as e:  # network: the poll loop logs it and moves to the next term
+        raise TregError(f"{endpoint}: {type(e).__name__} {e}", 0) from None
 
 
 def call(db, brand: str, cap_usd: float, endpoint: str, params: dict, http=_http, headers: dict | None = None) -> dict:

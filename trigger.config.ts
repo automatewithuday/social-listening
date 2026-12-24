@@ -3,7 +3,7 @@ import { pythonExtension } from "@trigger.dev/python/extension";
 import { additionalFiles } from "@trigger.dev/build/extensions/core";
 
 export default defineConfig({
-  project: "proj_REPLACE_ME", // from the Trigger.dev dashboard
+  project: "proj_rnpmddmlwlriqfkdyieo", // from the Trigger.dev dashboard
   maxDuration: 1200,
   build: {
     extensions: [
