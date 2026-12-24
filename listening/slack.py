@@ -14,6 +14,14 @@ def post(text: str) -> None:
             raise RuntimeError(f"slack: HTTP {res.status}")
 
 
+def format_mention(m) -> str:
+    """A brand mention that needs no reply (praise, trend): the founder sees it, nothing is drafted."""
+    who = f"@{m['author']}" if m["author"] and m["platform"] == "x" else (m["author"] or "unknown")
+    when = f" · {m['posted_at'][:10]}" if m["posted_at"] else ""
+    quote = "\n".join("> " + line for line in (m["text"] or "").strip().splitlines()[:12])
+    return f"*MENTION · {m['tag']}* · {who} · {m['platform'].upper()}{when}\n{quote}\n<{m['url']}|Open the post>"
+
+
 def format_alert(m) -> str:
     who = f"@{m['author']}" if m["author"] and m["platform"] == "x" else (m["author"] or "unknown")
     followers = f" · {m['author_followers']:,} followers" if m["author_followers"] else ""

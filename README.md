@@ -27,12 +27,17 @@ Copy `brands/example.toml` to `brands/<name>.toml` and fill in brand terms, comp
 
 ## What a tick does
 
-1. Poll. X brand terms every tick. Competitors, pain words, LinkedIn, Reddit and the watchlist once an hour.
-2. Dedupe. `mentions.id` is `platform:post_id`; a post seen before is skipped.
+1. Poll. X brand terms every tick. Competitors, pain words, LinkedIn, Reddit and the watchlist once an hour. Reddit pain and
+   competitor searches are kept only inside `reddit_subreddits`; nothing older than 14 days is stored.
+2. Dedupe. `mentions.id` is `platform:post_id`; a post seen before is skipped. A new Reddit post gets its body fetched (search
+   returns titles only) and a new X reply gets its parent, so the tagger reads the whole thing.
 3. Tag. With `TYPESAFE_API_KEY` set, Jev (TypeSafe System One, typed judgments, about $0.00002 a post) decides author role, tag
-   and lead flag for every post, and Sonnet drafts replies only for complaint, question, lead and competitor posts. Without it,
-   Sonnet reads 20 posts a call and does both. Sonnet runs on the claude CLI (subscription) unless `ANTHROPIC_API_KEY` is set.
-4. Alert. One Slack message per complaint, question, lead or competitor post, with the link and the draft.
+   and lead flag for every post, and Sonnet confirms the tag and drafts a reply for the alert candidates (complaint, question,
+   problem, lead, competitor) and for every post by an outsider that names the brand. Without it, Sonnet reads 20 posts a call
+   and does both. Sonnet runs on the claude CLI (subscription) unless `ANTHROPIC_API_KEY` is set. Agencies count as buyers;
+   a buyer naming the brand in its stack is praise, never noise.
+4. Alert. One Slack message per complaint, question, problem, lead or competitor post, with the link and the draft; one plain
+   MENTION message for any other outsider post that names the brand. The same author posting the same text twice alerts once.
 5. Harvest. Repliers and reposters (X), reactions and comments (LinkedIn) of alerted posts go to `engagers`. Reddit has no cheap endpoint.
 
 At 7 in the morning, one five-line note on what the market said yesterday.

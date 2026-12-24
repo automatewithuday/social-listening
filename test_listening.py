@@ -1,7 +1,7 @@
 """uv run python -m unittest test_listening.py  (offline: fake Treg, in-memory SQLite)"""
 import json
 import unittest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from listening import db as dbm
 from listening import tick, treg
@@ -10,37 +10,42 @@ from listening.tagger import Tagged, alert_pending, tag_untagged
 CFG = {"name": "t", "x_handle": "T", "daily_cap_usd": 1.0, "brand_terms": ["acme"], "competitors": ["zed"],
        "pain_words": ["spam"], "watchlist": {"x": ["bob"], "linkedin": []}}
 
+YDAY = datetime.now(timezone.utc) - timedelta(days=1)
+X_AT = YDAY.strftime("%a %b %d %H:%M:%S +0000 %Y")
+ISO_AT = YDAY.strftime("%Y-%m-%dT%H:%M:%SZ")
+
 X_BODY = {"tweets": [
-    {"id": "1", "url": "https://x.com/u/status/1", "text": "@coldemailchris Avoid acme anycost", "createdAt": "Thu Dec 11 10:00:00 +0000 2026",
+    {"id": "1", "url": "https://x.com/u/status/1", "text": "@coldemailchris Avoid acme anycost", "createdAt": X_AT,
      "author": {"userName": "umair", "url": "https://x.com/umair", "followers": 684}},
-    {"id": "2", "url": "https://x.com/u/status/2", "text": "acme is great", "createdAt": "Thu Dec 11 11:00:00 +0000 2026",
+    {"id": "2", "url": "https://x.com/u/status/2", "text": "acme is great", "createdAt": X_AT,
      "author": {"userName": "ann", "url": "https://x.com/ann", "followers": 10}},
 ]}
-LI_BODY = {"posts": [{"url": "https://www.linkedin.com/posts/x_activity-777-ab", "datePublished": "2026-12-10T09:00:00.000Z",
+LI_BODY = {"posts": [{"url": "https://www.linkedin.com/posts/x_activity-777-ab", "datePublished": ISO_AT,
                       "description": "spam is killing us", "author": {"name": "Li Person", "url": "https://www.linkedin.com/in/li", "followers": 5}, "likeCount": 1}]}
-RD_BODY = {"rows": [{"id": "r1", "author": "red", "created": "2026-12-09T08:00:00Z", "title": "How does acme work?", "text": "", "url": "https://reddit.com/r/a/r1"}]}
+RD_BODY = {"rows": [{"id": "r1", "author": "red", "created": ISO_AT, "title": "How does acme work?", "text": "", "url": "https://reddit.com/r/a/r1"}]}
 
 
-ROUTED_X = {"output": {"posts": [{"id": "9", "url": "https://x.com/z/status/9", "text": "inboxkit vs zapmail?", "author": {"name": "zed", "url": "https://x.com/zed"}, "created_at": "2026-12-15T10:00:00Z"}]},
+ROUTED_X = {"output": {"posts": [{"id": "9", "url": "https://x.com/z/status/9", "text": "inboxkit vs zapmail?", "author": {"name": "zed", "url": "https://x.com/zed"}, "created_at": ISO_AT}]},
             "raw": {}, "_treg": {"served_by": "anyapi.x.search.posts"}}
 
 
 class FakeHttp:
-    def __init__(self, fail=()):
+    def __init__(self, fail=(), bodies=None):
         self.calls = []
         self.fail = set(fail)
+        self.bodies = bodies or {}
 
     def __call__(self, endpoint, params, headers=None):
         self.calls.append((endpoint, params, headers))
         if endpoint in self.fail:
             raise treg.TregError(f"{endpoint}: HTTP 500 boom", 0)
         body = {"getxapi.x.search.posts": X_BODY, "scrapecreators.x.v1-linkedin-search-posts": LI_BODY, "crawl4ai.reddit.search.posts": RD_BODY,
-                "treg.x.search.posts": ROUTED_X}.get(endpoint, {})
+                "treg.x.search.posts": ROUTED_X, **self.bodies}.get(endpoint, {})
         return json.dumps(body).encode(), treg.PRICES[endpoint]
 
 
 def fake_ask(system, rows):
-    return [Tagged(id=r["id"], tag="complaint" if "Avoid" in r["text"] else "noise", reason="x", draft_reply="Sorry to hear that. What went wrong?", is_lead=False) for r in rows]
+    return [Tagged(id=r["id"], role="buyer", tag="complaint" if "Avoid" in r["text"] else "noise", reason="x", draft_reply="Sorry to hear that. What went wrong?", is_lead=False) for r in rows]
 
 
 class T(unittest.TestCase):
@@ -87,6 +92,26 @@ class T(unittest.TestCase):
         (m,) = sources.normalise_routed("linkedin", body, "t", "competitor", "zapmail")
         self.assertEqual((m["id"], m["author"], m["author_url"]), ("linkedin:7539717376267964417", "Ada", "https://www.linkedin.com/in/ada"))
 
+    def test_reddit_allowlist_and_age_floor(self):
+        from listening import sources
+        cfg = {**CFG, "reddit_subreddits": ["Coldemailing"]}
+        old = {"platform": "x", "posted_at": "2017-01-01T00:00:00", "text": "t"}
+        inside = {"platform": "reddit", "posted_at": dbm.now(), "subreddit": "coldemailing", "text": "t"}
+        outside = {"platform": "reddit", "posted_at": dbm.now(), "subreddit": "jobhuntify", "text": "t"}
+        self.assertEqual([sources.keep(cfg, "pain", p) for p in (old, inside, outside)], [False, True, False])
+        self.assertTrue(sources.keep(cfg, "brand", outside))    # a brand search is kept anywhere
+
+    def test_enrich_reddit_body_and_x_parent(self):
+        from listening import sources
+        http = FakeHttp(bodies={"treg.reddit.post.detail:free": {"output": {"post": {"content": {"markdown": "full body here"}}}},
+                         "getxapi.x.post.detail": {"data": {"text": "my domains got burned, help", "author": {"userName": "buyer1"}}}})
+        rd = {"id": "reddit:abc", "platform": "reddit", "text": "How does acme work?"}
+        self.assertEqual(sources.enrich(self.db, CFG, rd, http=http), "How does acme work?\nfull body here")
+        x = {"id": "x:5", "platform": "x", "text": "@buyer1 try acme", "reply_to": "4"}
+        self.assertTrue(sources.enrich(self.db, CFG, x, http=http).startswith("replying to @buyer1: my domains got burned"))
+        self.assertIsNone(sources.enrich(self.db, CFG, {"id": "x:6", "platform": "x", "text": "plain", "reply_to": None}, http=http))
+        self.assertEqual(http.calls[0][0], "treg.reddit.post.detail:free")
+
     def test_due_logic(self):
         self.assertTrue(dbm.due(self.db, "t", "j", 55))
         dbm.mark_run(self.db, "t", "j")
@@ -99,10 +124,12 @@ class T(unittest.TestCase):
         tick.poll(self.db, CFG, http=self.http)
         self.assertEqual(tag_untagged(self.db, CFG, fake_ask, log=lambda s: None), 4)
         sent = []
-        self.assertEqual(alert_pending(self.db, CFG, sent.append, log=lambda s: None), 1)
+        # one complaint with a draft, plus two outsider posts that name acme ("acme is great", "How does acme work?") as plain mentions
+        self.assertEqual(alert_pending(self.db, CFG, sent.append, log=lambda s: None), 3)
         self.assertEqual(alert_pending(self.db, CFG, sent.append, log=lambda s: None), 0)
-        self.assertIn("*COMPLAINT* · @umair · 684 followers · X · 2026-12-11", sent[0])
+        self.assertIn(f"*COMPLAINT* · @umair · 684 followers · X · {YDAY.astimezone().strftime('%Y-%m-%d')}", sent[0])
         self.assertIn("<https://x.com/u/status/1|Open the post>", sent[0])
+        self.assertEqual(sum(m.startswith("*MENTION · noise*") for m in sent[1:]), 2)
         self.db.execute("update mentions set alerted_at = null, posted_at = '2024-01-01T00:00:00' where id = 'x:1'"); self.db.commit()
         self.assertEqual(alert_pending(self.db, CFG, sent.append, log=lambda s: None), 0)  # stale: never alerted
         row = self.db.execute("select tag, draft_reply from mentions where id = 'x:2'").fetchone()
@@ -134,9 +161,44 @@ class Cascade(unittest.TestCase):
             asked.extend(r["id"] for r in need)
             return {"a": Draft(id="a", tag="lead", draft_reply="Burned how? Which provider were they on?")}
         out = {t.id: t for t in ask_cascade("sys", rows, cfg=CFG, judge=lambda cfg, rows: judged, draft=draft)}
-        self.assertEqual(asked, ["a"])                       # Sonnet only drafts for the alert-worthy post
+        self.assertEqual(asked, ["a"])                       # Sonnet drafts for the alert candidate; staff trend post stays out
         self.assertTrue(out["a"].is_lead and out["a"].draft_reply.startswith("Burned"))
-        self.assertEqual((out["b"].tag, out["b"].draft_reply, out["b"].is_lead), ("trend", "", False))
+        self.assertEqual((out["b"].tag, out["b"].role, out["b"].draft_reply, out["b"].is_lead), ("trend", "provider_staff", "", False))
+
+    def test_outsider_brand_mention_reaches_sonnet_and_is_never_noise(self):
+        from listening.tagger import Draft, Judged, ask_cascade
+        rows = [{"id": "m", "text": "for inboxes I moved to acme, $2.50 each", "author": "agency_guy", "platform": "x", "list": "brand", "term": "acme"},
+                {"id": "s", "text": "acme is great, use my link ?ref=me", "author": "aff", "platform": "x", "list": "brand", "term": "acme"},
+                {"id": "n", "text": "inbox kit unboxing, a model kit", "author": "hobby", "platform": "x", "list": "brand", "term": "acme"}]
+        judged = [Judged(id="m", role="seller", role_p=0.6, tag="noise", tag_p=0.7, in_market=0.3),
+                  Judged(id="s", role="seller", role_p=0.9, tag="noise", tag_p=0.9, in_market=0.1),
+                  Judged(id="n", role="other", role_p=0.8, tag="noise", tag_p=0.9, in_market=0.0)]
+        asked = []
+        def draft(system, need, notes):
+            asked.extend(r["id"] for r in need)
+            self.assertIn("proposed author role: seller", notes["m"])
+            return {"m": Draft(id="m", tag="noise", draft_reply="")}   # even if Sonnet keeps noise, the mention floor applies
+        out = {t.id: t for t in ask_cascade("sys", rows, cfg=CFG, judge=lambda cfg, rows: judged, draft=draft)}
+        self.assertEqual(asked, ["m"])                       # the false hit never names acme, the affiliate is excluded
+        self.assertEqual(out["m"].tag, "praise")
+        self.assertEqual(out["s"].tag, "noise")              # affiliate link: not an outsider mention
+
+    def test_alerts_skip_duplicates_and_post_brand_mentions(self):
+        from listening import tagger
+        self.db = dbm.connect(":memory:")
+        for i, (tag, role, text, draft) in enumerate([("question", "buyer", "how does acme work? " + "x" * 200, "d"),
+                                                     ("question", "buyer", "how does acme work? " + "x" * 200, "d"),   # same author, same text
+                                                     ("praise", "buyer", "acme is in my stack", ""),
+                                                     ("trend", "provider_staff", "acme launched v2", "")]):
+            dbm.insert_mention(self.db, {"id": f"x:{i}", "brand": "t", "platform": "x", "list": "brand", "term": "acme", "author": "same",
+                                         "author_url": None, "author_followers": None, "url": f"https://x.com/same/status/{i}", "text": text,
+                                         "posted_at": dbm.now()})
+            self.db.execute("update mentions set tag=?, role=?, draft_reply=? where id=?", (tag, role, draft, f"x:{i}"))
+        sent = []
+        n = tagger.alert_pending(self.db, {**CFG, "alert_max_age_days": 3}, sent.append, log=lambda *a: None)
+        self.assertEqual(n, 2)
+        self.assertTrue(sent[0].startswith("*QUESTION*") and sent[1].startswith("*MENTION · praise*"))
+        self.assertEqual(self.db.execute("select count(*) from mentions where alerted_at is not null").fetchone()[0], 3)  # dup marked, staff untouched
 
 
 class TursoRetry(unittest.TestCase):

@@ -82,7 +82,8 @@ def _x(body, brand, list_, term):
         a = t.get("author") or {}
         out.append(_base(brand, "x", list_, term, id=f"x:{t['id']}", author=a.get("userName"), author_url=a.get("url"),
                          author_followers=a.get("followers"), url=t.get("url") or f"https://x.com/i/status/{t['id']}",
-                         text=t.get("text") or "", posted_at=_local(t.get("createdAt"), "%a %b %d %H:%M:%S %z %Y")))
+                         text=t.get("text") or "", posted_at=_local(t.get("createdAt"), "%a %b %d %H:%M:%S %z %Y"),
+                         reply_to=t.get("inReplyToId")))
     return out
 
 
@@ -123,8 +124,23 @@ def _reddit(body, brand, list_, term):
         text = (r.get("title") or "") + ("\n" + r["text"] if r.get("text") else "")
         out.append(_base(brand, "reddit", list_, term, id=f"reddit:{r['id']}", author=r.get("author"),
                          author_url=f"https://www.reddit.com/u/{r['author']}" if r.get("author") else None,
-                         url=r.get("url") or r.get("link"), text=text, posted_at=_local(r.get("created"))))
+                         url=r.get("url") or r.get("link"), text=text, posted_at=_local(r.get("created")),
+                         subreddit=r.get("subreddit")))
     return out
+
+
+STORE_DAYS = 14  # a search result older than this is not stored: X "inbox kit" once returned posts from 2017
+
+
+def keep(cfg, list_, p) -> bool:
+    """Pain and competitor searches on Reddit stay inside the subreddits that ever produced an alert (cfg.reddit_subreddits);
+    a brand search is kept wherever it lands. Nothing older than STORE_DAYS is stored."""
+    if p.get("posted_at") and p["posted_at"] < (datetime.now() - timedelta(days=STORE_DAYS)).isoformat(timespec="seconds"):
+        return False
+    subs = cfg.get("reddit_subreddits")
+    if subs and p["platform"] == "reddit" and list_ != "brand" and p.get("subreddit"):
+        return p["subreddit"].lower() in {s.lower() for s in subs}
+    return True
 
 
 def search(db, cfg, platform, list_, term, http=None, log=print) -> list[dict]:
@@ -134,12 +150,30 @@ def search(db, cfg, platform, list_, term, http=None, log=print) -> list[dict]:
     endpoint, params = SEARCH[platform](term)
     try:
         body = treg.call(db, cfg["name"], cfg["daily_cap_usd"], endpoint, params, **kw)
-        return normalise(platform, body, cfg["name"], list_, term)
+        posts = normalise(platform, body, cfg["name"], list_, term)
     except treg.TregError as e:
         log(f"{endpoint} failed ({e.args[0][:80]}); trying the router")
         routed, rparams = ROUTED[platform](term)
         body = treg.call(db, cfg["name"], cfg["daily_cap_usd"], routed, rparams, headers={"x-treg-route-exclude": endpoint.split(".")[0]}, **kw)
-        return normalise_routed(platform, body, cfg["name"], list_, term)
+        posts = normalise_routed(platform, body, cfg["name"], list_, term)
+    return [p for p in posts if keep(cfg, list_, p)]
+
+
+def enrich(db, cfg, p, http=None) -> str | None:
+    """The text the tagger should read, when the search gave too little: a Reddit post's body (search returns titles),
+    or the parent of an X reply (the parent is usually the post worth answering). None when nothing was added."""
+    kw = {"http": http} if http else {}
+    if p["platform"] == "reddit" and "\n" not in p["text"]:
+        body = treg.call(db, cfg["name"], cfg["daily_cap_usd"], "treg.reddit.post.detail:free", {"post_id": "t3_" + p["id"].split(":", 1)[1]}, **kw)
+        md = (((body.get("output") or {}).get("post") or {}).get("content") or {}).get("markdown") or ""
+        return f"{p['text']}\n{md[:4000]}" if md.strip() else None
+    if p["platform"] == "x" and p.get("reply_to"):
+        body = treg.call(db, cfg["name"], cfg["daily_cap_usd"], "getxapi.x.post.detail", {"id": str(p["reply_to"])}, **kw)
+        d = body.get("data") or {}
+        if d.get("text"):
+            who = (d.get("author") or {}).get("userName")
+            return f"replying to {'@' + who if who else 'a post'}: {d['text'][:1500]}\n\n{p['text']}"
+    return None
 
 
 def watch(db, cfg, platform, handle, http=None) -> list[dict]:

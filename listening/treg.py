@@ -30,11 +30,15 @@ PRICES = {
     "treg.x.search.posts": 0.00065,
     "treg.reddit.search.posts": 0.0009,
     "treg.linkedin.search.posts": 0.00188,
+    # Post bodies for tagging: Reddit search returns titles only; an X reply is judged with its parent.
+    "treg.reddit.post.detail:free": 0.001,   # 200 free a day on the router, then about $0.001
+    "getxapi.x.post.detail": 0.00033,
 }
 assert all(p <= PER_CALL_CAP_USD for p in PRICES.values()), "an endpoint is priced above the per-call cap"
 GET_ENDPOINTS = {
     "getxapi.x.search.posts", "getxapi.x.post.comments", "getxapi.x.post.reposters",
     "scrapecreators.x.v1-linkedin-search-posts", "tikhub.x.linkedin-web-v2-get-user-posts", "harvestapi.linkedin.post.reactions",
+    "getxapi.x.post.detail",
 }
 
 

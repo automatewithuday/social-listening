@@ -17,7 +17,18 @@ def _poll(db, cfg, platform, list_, terms, http, log, kind="search") -> int:
         except TregError as e:
             log(f"error {platform} {term!r}: {e.args[0]}")
             continue
-        new += sum(dbm.insert_mention(db, p) for p in posts)
+        for p in posts:
+            if not dbm.insert_mention(db, p):
+                continue
+            new += 1
+            try:
+                text = sources.enrich(db, cfg, p, http=http)
+            except TregError as e:
+                log(f"enrich {p['id']}: {e.args[0][:120]}")
+                continue
+            if text:
+                db.execute("update mentions set text = ? where id = ?", (text, p["id"]))
+                db.commit()
     return new
 
 

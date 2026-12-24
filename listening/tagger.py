@@ -7,6 +7,7 @@ Sonnet runs through the Claude Code CLI (`claude -p`, bills the subscription) un
 import asyncio
 import json
 import os
+import re
 import subprocess
 from typing import Literal
 
@@ -16,13 +17,15 @@ from . import db as dbm
 
 MODEL = "claude-sonnet-5-6"
 BATCH = 20
-TAGS = ("complaint", "question", "praise", "lead", "competitor", "trend", "noise")
-ALERT_TAGS = ("complaint", "question", "lead", "competitor")
+TAGS = ("complaint", "question", "problem", "praise", "lead", "competitor", "trend", "noise")
+ALERT_TAGS = ("complaint", "question", "problem", "lead", "competitor")
+ROLE_NAMES = ("buyer", "provider_staff", "seller", "other")
 
 
 class Tagged(BaseModel):
     id: str
-    tag: Literal["complaint", "question", "praise", "lead", "competitor", "trend", "noise"]
+    role: Literal["buyer", "provider_staff", "seller", "other"]
+    tag: Literal["complaint", "question", "problem", "praise", "lead", "competitor", "trend", "noise"]
     reason: str
     draft_reply: str
     is_lead: bool
@@ -37,24 +40,27 @@ def system_prompt(cfg) -> str:
     return f"""You read social media posts for "{cfg['name']}" (X handle @{cfg['x_handle']}), which {cfg.get('what', 'sells email infrastructure for cold outreach')}.
 Competitors: {comps}, and any other company selling mailboxes, domains, warmup or sending tools for cold email.
 
-First decide WHO is writing:
-- a buyer: a founder, agency owner, SDR, GTM or growth person who runs or wants to run cold email
-- provider staff: works at {cfg['name']}, at a competitor, or at any provider (clues: the handle or name contains a company name or "team", says "we built", "our customers", "our users", posts product news or event photos)
-- a seller: an agency, consultant or course pitching their own service, or an affiliate with a referral link
+First decide WHO is writing (role):
+- buyer: a founder, SDR, GTM or growth person who runs or wants to run cold email, and also an agency or consultant that runs cold email for clients: it buys mailboxes and domains
+- provider_staff: works at {cfg['name']}, at a competitor, or at any provider (clues: the handle or name contains a company name or "team", says "we built", "our customers", "our users", posts product news or event photos)
+- seller: pitches a product that competes with {cfg['name']} (mailboxes, domains, warmup, sending), sells a course, or is an affiliate with a referral link
+- other: none of the above, or impossible to tell
 
 Then give exactly one tag:
 - complaint: a buyer is unhappy with {cfg['name']} or reports a problem with it
 - question: a buyer asks a how-to that {cfg['name']} could answer: setup, deliverability, warmup, suspensions, how it works (not which provider to pick: that is lead)
 - praise: someone recommends or thanks {cfg['name']}
+- problem: a buyer describes a live deliverability problem in their own operation right now (mailboxes or domains suspended or burned, landing in spam, warmup not working, bounces) without asking for anything
 - lead: a buyer asks which mailbox, domain or warmup provider to pick, or says they intend to buy, switch or add mailboxes or domains, for their own cold email operation
 - competitor: a buyer compares providers, asks about switching, or complains about a competitor
 - trend: industry news or observation with no reply to make, including competitor marketing, launches, events and staff posts, and provider announcements
 - noise: unrelated, spam, job ads, link-only, {cfg['name']}'s own staff or brand account, sellers and affiliates
 
-Provider staff and sellers are never lead, question or competitor: tag them trend or noise.
-A buyer who only describes a problem, shares numbers or teaches a lesson, with no ask and no stated intent to buy, is trend, not lead.
+Provider staff and sellers are never lead, question, problem or competitor: tag them trend or noise.
+A buyer who shares results, numbers or a lesson learned, with no live problem of their own, no ask and no intent to buy, is trend.
+A buyer or agency that names {cfg['name']} in its own stack, recommends it, or describes using it is praise, never noise.
 reason: one short sentence that names who is writing and why the tag. is_lead: true only when the author is a buyer with the problem or in the market.
-draft_reply: for complaint, question, lead and competitor only, under 50 words, as the founder: first reflect the post's own words, then ask one specific question or offer to look into it. If the post does not say why, ask why; never guess a cause. No prices, features, promises or claims about {cfg['name']}. For praise, trend and noise, draft_reply is an empty string.
+draft_reply: for complaint, question, problem, lead and competitor only, under 50 words, as the founder: first reflect the post's own words, then ask one specific question or offer to look into it. For problem, give one concrete tip drawn from the post's own facts, then ask one question. If the post does not say why, ask why; never guess a cause. Quote the post's exact words; if a phrase is ambiguous, do not interpret it. No prices, features, promises or claims about {cfg['name']}. For praise, trend and noise, draft_reply is an empty string.
 Return every post id you were given, once."""
 
 
@@ -106,15 +112,15 @@ def _claude_api(system: str, user: str, schema: dict | None) -> dict:
 def ask_model(system: str, rows) -> list[Tagged]:
     res = claude(system, _posts_text(rows), TaggedBatch.model_json_schema())
     if not res.get("structured_output"):
-        return [Tagged(id=r["id"], tag="noise", reason=f"no answer ({str(res.get('result'))[:80]})", draft_reply="", is_lead=False) for r in rows]
+        return [Tagged(id=r["id"], role="other", tag="noise", reason=f"no answer ({str(res.get('result'))[:80]})", draft_reply="", is_lead=False) for r in rows]
     return TaggedBatch.model_validate(res["structured_output"]).posts
 
 
 # ---- Jev then Sonnet -------------------------------------------------------------------------------------------------
 
-ROLES = {"buyer": "a founder, agency owner, SDR, GTM or growth person who runs or wants to run cold email",
+ROLES = {"buyer": "a founder, SDR, GTM or growth person who runs or wants to run cold email, or an agency or consultant running cold email for clients (it buys mailboxes and domains)",
          "provider_staff": "works at the brand, a competitor or any provider of mailboxes, domains, warmup or sending tools: handle or name contains a company name or 'team', says 'we built', 'our customers', posts product news or event photos",
-         "seller": "an agency, consultant or course pitching their own service, or an affiliate with a referral link",
+         "seller": "pitches a product that competes with the brand (mailboxes, domains, warmup, sending), sells a course, or is an affiliate with a referral link",
          "other": "none of the above, or impossible to tell"}
 
 
@@ -122,7 +128,8 @@ def _jev_criteria(cfg) -> dict:
     b = cfg["name"]
     return {"complaint": f"the author is unhappy with {b} or reports a problem with it",
             "question": f"the author asks a how-to that {b} could answer: setup, deliverability, warmup, suspensions, how it works (not which provider to pick)",
-            "praise": f"the author recommends or thanks {b}",
+            "praise": f"the author recommends or thanks {b}, or names {b} in their own stack or describes using it",
+            "problem": "the author, a buyer, describes a live deliverability problem in their own operation right now (mailboxes or domains suspended or burned, landing in spam, warmup not working, bounces) without asking for anything",
             "lead": "the author asks which mailbox, domain or warmup provider to pick, or says they intend to buy, switch or add mailboxes or domains, for their own cold email operation (describing a problem or teaching a lesson with no ask is trend)",
             "competitor": "the author compares providers, asks about switching, or complains about a competitor",
             "trend": "industry news or observation with no reply to make, including competitor marketing, launches, events, staff posts and provider announcements",
@@ -152,13 +159,7 @@ async def _jev_batch(cfg, rows) -> list[Judged]:
             role, tag = res.choices["role"], res.choices["tag"]
             return Judged(id=r["id"], role=role.choice, role_p=role.probabilities[role.choice], tag=tag.choice, tag_p=tag.probabilities[tag.choice], in_market=res.nouls["in_market"].noul), tag.probabilities
         out = await asyncio.gather(*(one(r) for r in rows))
-    judged = []
-    for j, probs in out:
-        if j.role != "buyer" and j.tag in ALERT_TAGS:  # the prompt's rule, as code: staff and sellers never get a reply
-            j.tag = "trend" if probs.get("trend", 0) >= probs.get("noise", 0) else "noise"
-            j.tag_p = probs.get(j.tag, 0)
-        judged.append(j)
-    return judged
+    return [j for j, _ in out]  # the staff/seller rule lives in the Sonnet prompt; Sonnet sees Jev's role and has the final say
 
 
 def jev_judge(cfg, rows) -> list[Judged]:
@@ -167,7 +168,7 @@ def jev_judge(cfg, rows) -> list[Judged]:
 
 class Draft(BaseModel):
     id: str
-    tag: Literal["complaint", "question", "praise", "lead", "competitor", "trend", "noise"]
+    tag: Literal["complaint", "question", "problem", "praise", "lead", "competitor", "trend", "noise"]
     draft_reply: str
 
 
@@ -175,27 +176,48 @@ class DraftBatch(BaseModel):
     posts: list[Draft]
 
 
-def sonnet_drafts(system: str, rows, tags: dict[str, str]) -> dict[str, Draft]:
-    """Sonnet confirms the tag and drafts the reply for Jev's alert candidates. Jev alone alerts about twice as often as
-    Sonnet (measured on 120 stored posts: 29 vs 16, missing 1), so the final say on an alert stays with Sonnet."""
+def sonnet_drafts(system: str, rows, notes: dict[str, str]) -> dict[str, Draft]:
+    """Sonnet confirms the tag and drafts the reply for Jev's alert candidates and every brand mention. Jev alone alerts about
+    twice as often as Sonnet (measured on 120 stored posts: 29 vs 16, missing 1), so the final say on an alert stays with Sonnet.
+    notes[id] is the classifier's proposal (tag and author role) shown above each post."""
     user = "Each post below was pre-tagged by a classifier. Confirm or correct the tag, then write draft_reply.\n\n" + "\n\n".join(
-        f"id: {r['id']}\nproposed tag: {tags[r['id']]}\nplatform: {r['platform']}\nauthor: {r['author']}\ntext: {r['text'][:1500]}" for r in rows)
+        f"id: {r['id']}\n{notes[r['id']]}\nplatform: {r['platform']}\nauthor: {r['author']}\nfound by: {r['list']} / {r['term']}\ntext: {r['text'][:1500]}" for r in rows)
     res = claude(system, user, DraftBatch.model_json_schema())
     return {d.id: d for d in DraftBatch.model_validate(res["structured_output"]).posts} if res.get("structured_output") else {}
 
 
+AFFILIATE = re.compile(r"[?&](ref|aff|via|fpr)=|affiliate|referral link|use my (link|code)", re.I)
+
+
+def mentions_brand(cfg, text: str) -> bool:
+    """The brand's name in the text itself, whatever list the search came from. cfg.brand_patterns, else the brand terms."""
+    t = (text or "").lower()
+    return any(pat.lower().lstrip("@") in t for pat in cfg.get("brand_patterns") or cfg["brand_terms"])
+
+
+def is_outsider_mention(cfg, text: str, role: str) -> bool:
+    """A real mention: the brand is named, by someone who is not staff and is not pushing a referral link."""
+    return mentions_brand(cfg, text) and role != "provider_staff" and not AFFILIATE.search(text or "")
+
+
 def ask_cascade(system: str, rows, *, cfg, judge=None, draft=None) -> list[Tagged]:
-    """Same contract as ask_model once cfg is bound (functools.partial). judge and draft are injectable for tests."""
+    """Same contract as ask_model once cfg is bound (functools.partial). judge and draft are injectable for tests.
+    Sonnet sees every alert candidate and every outsider brand mention; an outsider mention is never left as noise."""
     judged = (judge or jev_judge)(cfg, rows)
     by_id = {r["id"]: r for r in rows}
-    need = [by_id[j.id] for j in judged if j.tag in ALERT_TAGS]
-    drafts = (draft or sonnet_drafts)(system, need, {j.id: j.tag for j in judged}) if need else {}
+    mention = {j.id: is_outsider_mention(cfg, by_id[j.id]["text"], j.role) for j in judged}
+    need = [by_id[j.id] for j in judged if j.tag in ALERT_TAGS or mention[j.id]]
+    notes = {j.id: f"proposed tag: {j.tag} ({j.tag_p:.0%})\nproposed author role: {j.role} ({j.role_p:.0%})" for j in judged}
+    drafts = (draft or sonnet_drafts)(system, need, notes) if need else {}
     out = []
     for j in judged:
         d = drafts.get(j.id)
         tag = d.tag if d else j.tag
+        if mention[j.id] and tag == "noise":
+            tag = "praise"
         reason = f"jev: {j.role} {j.role_p:.0%}, {j.tag} {j.tag_p:.0%}, in market {j.in_market:.0%}" + (f"; sonnet: {tag}" if d else "")
-        out.append(Tagged(id=j.id, tag=tag, reason=reason, draft_reply=d.draft_reply.strip() if d and tag in ALERT_TAGS else "",
+        out.append(Tagged(id=j.id, role=j.role if j.role in ROLE_NAMES else "other", tag=tag, reason=reason,
+                          draft_reply=d.draft_reply.strip() if d and tag in ALERT_TAGS else "",
                           is_lead=tag in ALERT_TAGS and j.role == "buyer" and j.in_market >= 0.5))
     return out
 
@@ -217,8 +239,8 @@ def tag_untagged(db, cfg, ask, log=print) -> int:
             if t.id not in ids:
                 continue
             draft = t.draft_reply.strip() if t.tag in ALERT_TAGS else ""
-            db.execute("update mentions set tag = ?, reason = ?, draft_reply = ?, is_lead = ? where id = ?",
-                       (t.tag, t.reason, draft, int(t.is_lead), t.id))
+            db.execute("update mentions set tag = ?, role = ?, reason = ?, draft_reply = ?, is_lead = ? where id = ?",
+                       (t.tag, t.role, t.reason, draft, int(t.is_lead), t.id))
             ids.discard(t.id)
         for missing in ids:  # a post the model skipped: mark it so the loop ends, keep the reason visible
             db.execute("update mentions set tag = 'noise', reason = 'not returned by the model' where id = ?", (missing,))
@@ -227,22 +249,41 @@ def tag_untagged(db, cfg, ask, log=print) -> int:
         log(f"tagged {len(rows)}")
 
 
+def _already_alerted(db, r) -> bool:
+    """The same author posting the same text again (cross-posts, reposts): one alert is enough."""
+    return db.execute(
+        "select 1 from mentions where alerted_at is not null and id != ? and author is ? and substr(text, 1, 120) = substr(?, 1, 120)",
+        (r["id"], r["author"], r["text"])).fetchone() is not None
+
+
 def alert_pending(db, cfg, send, log=print) -> int:
-    """Only fresh posts are worth a reply: older than alert_max_age_days (default 14) is kept but never alerted."""
+    """Only fresh posts are worth a reply: older than alert_max_age_days (default 14) is kept but never alerted.
+    Two kinds of message: an alert with a draft for complaint/question/problem/lead/competitor, and a plain mention for
+    any other post by an outsider that names the brand (praise, trend), so no brand mention is missed."""
     max_age = int(cfg.get("alert_max_age_days", 14))
-    rows = db.execute(
-        """select * from mentions where brand = ? and alerted_at is null and tag in (?, ?, ?, ?) and draft_reply != ''
-           and (posted_at is null or posted_at >= ?) order by posted_at""",
+    marks = ", ".join("?" * len(ALERT_TAGS))
+    alerts = db.execute(
+        f"""select * from mentions where brand = ? and alerted_at is null and tag in ({marks}) and draft_reply != ''
+            and (posted_at is null or posted_at >= ?) order by posted_at""",
         (cfg["name"], *ALERT_TAGS, dbm.today(max_age))).fetchall()
-    from .slack import format_alert
-    n = 0
-    for r in rows:
-        send(format_alert(r))
+    others = db.execute(
+        f"""select * from mentions where brand = ? and alerted_at is null and tag is not null and tag not in ({marks})
+            and (role is null and tag != 'noise' or role is not null and role != 'provider_staff')
+            and (posted_at is null or posted_at >= ?) order by posted_at""",
+        (cfg["name"], *ALERT_TAGS, dbm.today(max_age))).fetchall()
+    mentions = [r for r in others if is_outsider_mention(cfg, r["text"], r["role"] or "other")]
+    from .slack import format_alert, format_mention
+    n = dups = 0
+    for r, fmt in [(r, format_alert) for r in alerts] + [(r, format_mention) for r in mentions]:
+        if _already_alerted(db, r):
+            dups += 1
+        else:
+            send(fmt(r))
+            n += 1
         db.execute("update mentions set alerted_at = ? where id = ?", (dbm.now(), r["id"]))
         db.commit()
-        n += 1
-    if n:
-        log(f"alerted {n}")
+    if n or dups:
+        log(f"alerted {n}" + (f", skipped {dups} duplicates" if dups else ""))
     return n
 
 

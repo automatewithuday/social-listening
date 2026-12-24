@@ -29,6 +29,7 @@ def connect(path: str = "data/listening.db"):
             return c
         db = _Retrying(fresh)
         db.executescript(SCHEMA)
+        _migrate(db)
         return db
     if path != ":memory:":
         Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -36,7 +37,16 @@ def connect(path: str = "data/listening.db"):
     db.row_factory = sqlite3.Row
     db.execute("pragma journal_mode=wal")
     db.executescript(SCHEMA)
+    _migrate(db)
     return db
+
+
+def _migrate(db):
+    """Columns added after the first schema. `create table if not exists` cannot add them."""
+    cols = {r[1] for r in db.execute("pragma table_info(mentions)").fetchall()}
+    if "role" not in cols:
+        db.execute("alter table mentions add column role text")  # buyer | provider_staff | seller | other
+        db.commit()
 
 
 RECONNECT_ON = ("timed out", "HTTP status 5", "stream not found")  # the last: Turso closes an idle HTTP session during a slow Treg call
@@ -92,10 +102,11 @@ def record_call(db, brand, endpoint, params_json, cost_usd, status, ms) -> None:
 
 def insert_mention(db, m: dict) -> bool:
     """True if new. Dedupe is the primary key."""
+    cols = ("id", "brand", "platform", "list", "term", "author", "author_url", "author_followers", "url", "text", "posted_at")
     cur = db.execute(
         """insert or ignore into mentions (id, brand, platform, list, term, author, author_url, author_followers, url, text, posted_at, found_at)
            values (:id, :brand, :platform, :list, :term, :author, :author_url, :author_followers, :url, :text, :posted_at, :found_at)""",
-        {**m, "found_at": now()},
+        {**{k: m.get(k) for k in cols}, "found_at": now()},  # a post dict may carry fetch-only keys (reply_to, subreddit)
     )
     db.commit()
     return cur.rowcount == 1
