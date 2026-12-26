@@ -11,6 +11,8 @@ HOURLY = 55  # minutes; a 10-minute tick never lands exactly on the hour
 def _poll(db, cfg, platform, list_, terms, http, log, kind="search") -> int:
     new = 0
     fetch = sources.search if kind == "search" else sources.watch
+    if platform == "x" and kind == "search":  # one OR query per list, see sources._x_query
+        terms = [list(terms)] if terms else []
     for term in terms:
         try:
             posts = fetch(db, cfg, platform, list_, term, http=http, log=log) if kind == "search" else fetch(db, cfg, platform, term, http=http)

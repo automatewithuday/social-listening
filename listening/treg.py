@@ -50,7 +50,7 @@ class TregError(Exception):
     pass
 
 
-def _http(endpoint: str, params: dict, extra_headers: dict | None = None) -> tuple[bytes, float]:
+def _http(endpoint: str, params: dict, extra_headers: dict | None = None, retry: bool = True) -> tuple[bytes, float]:
     headers = {"x-treg-token": os.environ["TREG_API_KEY"], "content-type": "application/json", **(extra_headers or {})}
     if endpoint.startswith("treg."):  # a routed id: never past the per-call cap, whatever the waterfall tries
         headers.setdefault("x-treg-route-max-cost", str(PER_CALL_CAP_USD))
@@ -65,9 +65,19 @@ def _http(endpoint: str, params: dict, extra_headers: dict | None = None) -> tup
         cost = int(e.headers.get("x-treg-cost-micro", 0)) / 1e6
         if e.code == 404:  # "no posts found" from a search provider: an empty answer, not a failure
             return b"{}", cost
+        if e.code == 429 and retry:  # getxapi rate-limits ten back-to-back searches; it says how long to wait
+            time.sleep(min(_retry_after(e.read()), 15))
+            return _http(endpoint, params, extra_headers, retry=False)
         raise TregError(f"{endpoint}: HTTP {e.code} {e.read()[:300]!r}", cost) from None
     except (urllib.error.URLError, TimeoutError, OSError) as e:  # network: the poll loop logs it and moves to the next term
         raise TregError(f"{endpoint}: {type(e).__name__} {e}", 0) from None
+
+
+def _retry_after(body: bytes) -> float:
+    try:
+        return float(json.loads(body).get("retry_after", 10))
+    except (ValueError, AttributeError):
+        return 10.0
 
 
 def call(db, brand: str, cap_usd: float, endpoint: str, params: dict, http=_http, headers: dict | None = None) -> dict:

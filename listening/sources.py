@@ -23,10 +23,20 @@ WATCH = {
 }
 
 
-def _x_query(term: str) -> str:
-    q = f'"{term}"' if " " in term else term
+def _x_query(terms) -> str:
+    """One term, or a list joined with OR: getxapi rate-limits ten back-to-back searches, so a list's terms go in one call."""
+    terms = [terms] if isinstance(terms, str) else list(terms)
+    q = " OR ".join(f'"{t}"' if " " in t else t for t in terms)
+    if len(terms) > 1:
+        q = f"({q})"
     since = (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d")
     return f"{q} -filter:retweets since:{since}"
+
+
+def found_by(text: str, terms: list[str]) -> str:
+    """Which term of a merged query a post matched; the first term when X matched something we cannot see (a link, a handle)."""
+    low = text.lower()
+    return next((t for t in terms if t.lstrip("@").lower() in low), terms[0])
 
 
 def _local(ts: str | None, fmt: str | None = None) -> str | None:
@@ -156,6 +166,9 @@ def search(db, cfg, platform, list_, term, http=None, log=print) -> list[dict]:
         routed, rparams = ROUTED[platform](term)
         body = treg.call(db, cfg["name"], cfg["daily_cap_usd"], routed, rparams, headers={"x-treg-route-exclude": endpoint.split(".")[0]}, **kw)
         posts = normalise_routed(platform, body, cfg["name"], list_, term)
+    if isinstance(term, list):
+        for p in posts:
+            p["term"] = found_by(p["text"], term)
     return [p for p in posts if keep(cfg, list_, p)]
 
 

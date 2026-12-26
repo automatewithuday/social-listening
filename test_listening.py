@@ -239,3 +239,49 @@ class LineSeparators(unittest.TestCase):
         self.assertEqual(row["text"], "line one line two end tail")
         self.assertEqual(row["author"], "a b")
         self.assertEqual(dbm.clean(None), None)
+
+
+class RateLimit(unittest.TestCase):
+    def test_429_waits_retry_after_then_retries_once(self):
+        import io
+        from unittest import mock
+        from urllib.error import HTTPError
+        calls, slept = [], []
+        def urlopen(req, timeout):
+            calls.append(req.full_url)
+            if len(calls) == 1:
+                raise HTTPError(req.full_url, 429, "", {"x-treg-cost-micro": "0"}, io.BytesIO(b'{"error":"Please try again shortly.","retry_after":3}'))
+            res = mock.MagicMock(); res.read.return_value = b'{"tweets": []}'; res.headers = {"x-treg-cost-micro": "330"}
+            res.__enter__.return_value = res
+            return res
+        with mock.patch("urllib.request.urlopen", urlopen), mock.patch("time.sleep", slept.append), mock.patch.dict("os.environ", {"TREG_API_KEY": "k"}):
+            raw, cost = treg._http("getxapi.x.search.posts", {"q": "acme"})
+        self.assertEqual((raw, cost), (b'{"tweets": []}', 0.00033))
+        self.assertEqual((len(calls), slept), (2, [3.0]))
+
+    def test_second_429_is_an_error_for_the_router(self):
+        import io
+        from unittest import mock
+        from urllib.error import HTTPError
+        def urlopen(req, timeout):
+            raise HTTPError(req.full_url, 429, "", {"x-treg-cost-micro": "0"}, io.BytesIO(b'{"retry_after":1}'))
+        with mock.patch("urllib.request.urlopen", urlopen), mock.patch("time.sleep"), mock.patch.dict("os.environ", {"TREG_API_KEY": "k"}):
+            with self.assertRaises(treg.TregError):
+                treg._http("getxapi.x.search.posts", {"q": "acme"})
+
+
+class MergedXQuery(unittest.TestCase):
+    def test_one_or_query_per_list_and_each_post_keeps_the_term_it_matched(self):
+        from listening import sources
+        db, http = dbm.connect(":memory:"), FakeHttp()
+        posts = sources.search(db, CFG, "x", "brand", ["anycost", "@Acme"], http=http, log=lambda s: None)
+        self.assertEqual(len(http.calls), 1)
+        self.assertTrue(http.calls[0][1]["q"].startswith("(anycost OR @Acme) -filter:retweets since:"), http.calls[0][1]["q"])
+        self.assertEqual([(p["id"], p["term"]) for p in posts], [("x:1", "anycost"), ("x:2", "@Acme")])
+        self.assertEqual(sources._x_query("landing in spam").split(" -filter")[0], '"landing in spam"')
+
+    def test_poll_makes_one_x_call_per_list(self):
+        db, http = dbm.connect(":memory:"), FakeHttp()
+        tick.poll(db, {**CFG, "brand_terms": ["acme", "@acme"], "competitors": ["zed", "zee"], "pain_words": ["spam", "bounce"]}, http=http)
+        x = [c[1]["q"].split(" -filter")[0] for c in http.calls if c[0] == "getxapi.x.search.posts"]
+        self.assertEqual(x, ["(acme OR @acme)", "(zed OR zee)", "(spam OR bounce)", "from:bob"])  # the watchlist stays one call per handle
