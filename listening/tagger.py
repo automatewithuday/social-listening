@@ -190,9 +190,16 @@ AFFILIATE = re.compile(r"[?&](ref|aff|via|fpr)=|affiliate|referral link|use my (
 
 
 def mentions_brand(cfg, text: str) -> bool:
-    """The brand's name in the text itself, whatever list the search came from. cfg.brand_patterns, else the brand terms."""
+    """The brand's name in the text itself, whatever list the search came from. cfg.brand_patterns, else the brand terms.
+    A pattern in cfg.brand_patterns_in_context ("inbox kit": also vape kits, model kits, AI inbox kits) counts only when the
+    post also has a cold-email word: cfg.brand_context plus the competitor names."""
     t = (text or "").lower()
-    return any(pat.lower().lstrip("@") in t for pat in cfg.get("brand_patterns") or cfg["brand_terms"])
+    if any(pat.lower().lstrip("@") in t for pat in cfg.get("brand_patterns") or cfg["brand_terms"]):
+        return True
+    if not any(pat.lower() in t for pat in cfg.get("brand_patterns_in_context") or []):
+        return False
+    context = (cfg.get("brand_context") or []) + cfg.get("competitors", []) + cfg.get("also_competitors", [])
+    return any(w.lower() in t for w in context)
 
 
 def is_outsider_mention(cfg, text: str, role: str) -> bool:

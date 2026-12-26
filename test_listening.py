@@ -291,3 +291,20 @@ class MergedXQuery(unittest.TestCase):
         tick.poll(db, {**CFG, "brand_terms": ["acme", "@acme"], "competitors": ["zed", "zee"], "pain_words": ["spam", "bounce"]}, http=http)
         x = [c[1]["q"].split(" -filter")[0] for c in http.calls if c[0] == "getxapi.x.search.posts"]
         self.assertEqual(x, ["(acme OR @acme)", "(zed OR zee)", "(spam OR bounce)", "from:bob"])  # the watchlist stays one call per handle
+
+
+class SpacedBrandName(unittest.TestCase):
+    CFG = {"name": "inboxkit", "brand_terms": ["inboxkit"], "brand_patterns": ["inboxkit", "inboxkitt"], "brand_patterns_in_context": ["inbox kit"],
+           "brand_context": ["inboxes", "mailbox", "domain", "cold email", "warmup", "deliverability", "infrastructure", "outbound"],
+           "competitors": ["zapmail", "mailforge"], "also_competitors": ["instantly", "maildoso"]}
+
+    def test_the_fifteen_stored_posts(self):
+        from listening.tagger import mentions_brand
+        brand = ["set up mailboxes > zapmail > inbox kit > maildoso", "buy 1000 inboxes on inbox kit / zapmail",
+                 "the /inbox kit command in Claude Code handles the Azure tenants. one domain per", "inbox kit is another option if you want more self service, instantly",
+                 "the wider team at inbox kit as our infrastructure providers", "Inbox kit? Zapmail? Mail forge? Smartleads directly?", "I use InboxKit", "@Inboxkitt rocks"]
+        other = ["An AI inbox kit worth saving: Triage: Decide / Reply / Do / Ignore", "The Autopilot Inbox Kit ($900 value) A simple AI setup that sorts, drafts",
+                 "sport Kit and School inbox kit also provided", "Tried using my inbox kit again", "Revell 1/48 F-15C Eagle Inbox Kit Review",
+                 "Di nuovo la VT INBOX KIT a soli 55 euro", "HCIGAR EVOLVE 75W VT INBOX KIT WITH MAZE V3 RDA"]
+        self.assertEqual([t for t in brand if not mentions_brand(self.CFG, t)], [])
+        self.assertEqual([t for t in other if mentions_brand(self.CFG, t)], [])

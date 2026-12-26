@@ -8,6 +8,9 @@ alert_max_age_days = 14       # a post older than this is stored and tagged but 
 what = "sells mailboxes and sending domains for cold email"   # one line the tagger reads
 brand_terms = ["examplebrand", "@examplebrand"]               # searched on every platform
 brand_patterns = ["examplebrand", "example brand"]            # a post whose text contains one of these is a brand mention: never noise, always in Slack
+# A spelling that also means something else ("inbox kit": vape kits, model kits) is a mention only next to a cold-email word
+brand_patterns_in_context = ["inbox kit"]
+brand_context = ["inboxes", "mailbox", "domain", "cold email", "warmup", "deliverability", "infrastructure", "outbound"]
 competitors = ["rival one", "rival two"]                      # searched hourly
 also_competitors = []                                         # treated as competitors when read, not searched
 pain_words  = ["landing in spam", "deliverability", "email warmup"]
