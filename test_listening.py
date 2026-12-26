@@ -91,6 +91,12 @@ class T(unittest.TestCase):
                 "_treg": {"served_by": "someoneelse.linkedin.search"}}
         (m,) = sources.normalise_routed("linkedin", body, "t", "competitor", "zapmail")
         self.assertEqual((m["id"], m["author"], m["author_url"]), ("linkedin:7539717376267964417", "Ada", "https://www.linkedin.com/in/ada"))
+        body = {"output": {"posts": [{"id": "1", "url": "https://x.com/a/status/1", "text": "t", "author": {"name": "Inboxkit | Cold Email Infrastructure"}},
+                                     {"id": "2", "url": "https://x.com/b/status/2", "text": "t", "author": {"name": "Bo", "username": "bo_x"}}]},
+                "_treg": {"served_by": "someoneelse.x.search"}}
+        named, handled = sources.normalise_routed("x", body, "t", "brand", "acme")
+        self.assertEqual((named["author"], named["author_url"]), ("Inboxkit | Cold Email Infrastructure", None))  # no URL from a display name
+        self.assertEqual((handled["author"], handled["author_url"]), ("Bo", "https://x.com/bo_x"))
 
     def test_reddit_allowlist_and_age_floor(self):
         from listening import sources

@@ -78,7 +78,8 @@ def normalise_routed(platform: str, body: dict, brand: str, list_: str, term: st
         a = p.get("author") if isinstance(p.get("author"), dict) else {}
         author = (a.get("name") or a.get("username") or a.get("userName") or p.get("author_name")
                   or (p.get("author") if isinstance(p.get("author"), str) else None))
-        author_url = a.get("url") or p.get("author_url") or (f"https://x.com/{author}" if platform == "x" and author else None)
+        handle = a.get("username") or a.get("userName")  # a display name ("Inboxkit | Cold Email Infrastructure") is not a URL
+        author_url = a.get("url") or p.get("author_url") or (f"https://x.com/{handle}" if platform == "x" and handle else None)
         text = p.get("text") or p.get("description") or p.get("title") or ""
         out.append(_base(brand, platform, list_, term, id=f"{platform}:{pid}", author=author, author_url=author_url,
                          author_followers=a.get("followers"), url=url, text=text,
