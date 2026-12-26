@@ -240,7 +240,7 @@ def tag_untagged(db, cfg, ask, log=print) -> int:
                 continue
             draft = t.draft_reply.strip() if t.tag in ALERT_TAGS else ""
             db.execute("update mentions set tag = ?, role = ?, reason = ?, draft_reply = ?, is_lead = ? where id = ?",
-                       (t.tag, t.role, t.reason, draft, int(t.is_lead), t.id))
+                       (t.tag, t.role, dbm.clean(t.reason), dbm.clean(draft), int(t.is_lead), t.id))
             ids.discard(t.id)
         for missing in ids:  # a post the model skipped: mark it so the loop ends, keep the reason visible
             db.execute("update mentions set tag = 'noise', reason = 'not returned by the model' where id = ?", (missing,))

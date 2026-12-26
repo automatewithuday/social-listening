@@ -100,13 +100,22 @@ def record_call(db, brand, endpoint, params_json, cost_usd, status, ms) -> None:
     db.commit()
 
 
+LINE_SEPARATORS = str.maketrans({c: " " for c in "\u2028\u2029\x85"})
+
+
+def clean(v):
+    """turso_serverless splits a response on str.splitlines(), so a stored U+2028, U+2029 or U+0085 breaks every later read
+    of that row (one LinkedIn post with U+2028 stalled tagging for a day). JSON escapes the other line-ending bytes."""
+    return v.translate(LINE_SEPARATORS) if isinstance(v, str) else v
+
+
 def insert_mention(db, m: dict) -> bool:
     """True if new. Dedupe is the primary key."""
     cols = ("id", "brand", "platform", "list", "term", "author", "author_url", "author_followers", "url", "text", "posted_at")
     cur = db.execute(
         """insert or ignore into mentions (id, brand, platform, list, term, author, author_url, author_followers, url, text, posted_at, found_at)
            values (:id, :brand, :platform, :list, :term, :author, :author_url, :author_followers, :url, :text, :posted_at, :found_at)""",
-        {**{k: m.get(k) for k in cols}, "found_at": now()},  # a post dict may carry fetch-only keys (reply_to, subreddit)
+        {**{k: clean(m.get(k)) for k in cols}, "found_at": now()},  # a post dict may carry fetch-only keys (reply_to, subreddit)
     )
     db.commit()
     return cur.rowcount == 1

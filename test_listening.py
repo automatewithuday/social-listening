@@ -228,3 +228,14 @@ class StrictSchema(unittest.TestCase):
             s = _strict(m.model_json_schema())
             objs = [s] + [d for d in s.get("$defs", {}).values() if d.get("type") == "object"]
             self.assertTrue(all(o.get("additionalProperties") is False for o in objs), m.__name__)
+
+
+class LineSeparators(unittest.TestCase):
+    def test_insert_strips_characters_the_turso_client_splits_on(self):
+        db = dbm.connect(":memory:")
+        dbm.insert_mention(db, {"id": "li:1", "brand": "t", "platform": "linkedin", "list": "pain", "term": "spam", "author": "a\u2028b",
+                                "url": "u", "text": "line one\u2028line two\u2029end\x85tail", "posted_at": "2026-12-23T19:22:17"})
+        row = db.execute("select author, text from mentions where id = 'li:1'").fetchone()
+        self.assertEqual(row["text"], "line one line two end tail")
+        self.assertEqual(row["author"], "a b")
+        self.assertEqual(dbm.clean(None), None)
