@@ -296,12 +296,15 @@ def alert_pending(db, cfg, send, log=print) -> int:
 
 def morning_note(db, cfg) -> str:
     rows = db.execute(
-        """select platform, list, tag, author, text from mentions where brand = ? and tag is not null and tag != 'noise'
+        """select platform, list, tag, author, text, alerted_at from mentions where brand = ? and tag is not null and tag != 'noise'
            and found_at >= ? and found_at < ? order by tag""",
         (cfg["name"], dbm.today(1), dbm.today())).fetchall()
     if not rows:
         return f"*{cfg['name']} yesterday:* nothing new worth noting."
+    counts = {t: sum(r["tag"] == t for r in rows) for t in ("lead", "question", "complaint", "problem", "competitor", "praise", "trend")}
+    tally = " · ".join(f"{t} {n}" for t, n in counts.items() if n)  # alert tags first, then praise and trend: the glance line
+    alerted = sum(1 for r in rows if r["alerted_at"])
     body = "\n\n".join(f"[{r['tag']} · {r['platform']} · {r['list']}] {r['author']}: {r['text'][:600]}" for r in rows)
     res = claude(f"You write a five-line morning note for the founder of {cfg['name']} about what the market said yesterday on X, LinkedIn and Reddit. Five short lines, plain text, no bullets, no headings, each line one observation useful for planning content. Only facts from the posts.", body)
     text = str(res.get("result") or "").strip()
-    return f"*{cfg['name']} yesterday* ({len(rows)} posts):\n{text}"
+    return f"*{cfg['name']} yesterday* · {len(rows)} posts · {alerted} alerted\n{tally}\n\n{text}"

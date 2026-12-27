@@ -308,3 +308,17 @@ class SpacedBrandName(unittest.TestCase):
                  "Di nuovo la VT INBOX KIT a soli 55 euro", "HCIGAR EVOLVE 75W VT INBOX KIT WITH MAZE V3 RDA"]
         self.assertEqual([t for t in brand if not mentions_brand(self.CFG, t)], [])
         self.assertEqual([t for t in other if mentions_brand(self.CFG, t)], [])
+
+
+class MorningNote(unittest.TestCase):
+    def test_header_tallies_tags_and_alerts(self):
+        from unittest import mock
+        from listening import tagger
+        db = dbm.connect(":memory:")
+        yday = dbm.today(1) + "T09:00:00"
+        for i, (tag, alerted) in enumerate([("lead", yday), ("question", yday), ("trend", None), ("trend", None), ("praise", None), ("noise", None)]):
+            db.execute("insert into mentions (id, brand, platform, list, term, url, text, found_at, tag, alerted_at) values (?, 't', 'x', 'brand', 'acme', 'u', ?, ?, ?, ?)",
+                       (f"x:{i}", f"post {i}", yday, tag, alerted))
+        with mock.patch.object(tagger, "claude", lambda system, user, schema=None: {"result": "line one\nline two"}):
+            note = tagger.morning_note(db, {"name": "t"})
+        self.assertEqual(note, "*t yesterday* · 5 posts · 2 alerted\nlead 1 · question 1 · praise 1 · trend 2\n\nline one\nline two")
