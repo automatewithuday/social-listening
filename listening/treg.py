@@ -47,7 +47,7 @@ class CapHit(Exception):
 
 
 class TregError(Exception):
-    """args: (message, cost_usd, http_status or None)."""
+    """args: (message, cost_usd, http_status or None, True when Treg itself refused rather than the provider)."""
 
 
 FREE_USED_UP = set()  # direct endpoints whose :free quota answered 4xx in this process (one tick); the paid id is used after that
@@ -68,10 +68,11 @@ def _http(endpoint: str, params: dict, extra_headers: dict | None = None, retry:
         cost = int(e.headers.get("x-treg-cost-micro", 0)) / 1e6
         if e.code == 404:  # "no posts found" from a search provider: an empty answer, not a failure
             return b"{}", cost
-        if e.code == 429 and retry:  # getxapi rate-limits ten back-to-back searches; it says how long to wait
+        by_treg = bool(e.headers.get("x-treg-error"))  # Treg's own refusal (sponsored_refused on a :free id): no point waiting
+        if e.code == 429 and retry and not by_treg:  # getxapi rate-limits back-to-back searches; it says how long to wait
             time.sleep(min(_retry_after(e.read()), 15))
             return _http(endpoint, params, extra_headers, retry=False)
-        raise TregError(f"{endpoint}: HTTP {e.code} {e.read()[:300]!r}", cost, e.code) from None
+        raise TregError(f"{endpoint}: HTTP {e.code} {e.headers.get('x-treg-error-code') or ''} {e.read()[:300]!r}", cost, e.code, by_treg) from None
     except (urllib.error.URLError, TimeoutError, OSError) as e:  # network: the poll loop logs it and moves to the next term
         raise TregError(f"{endpoint}: {type(e).__name__} {e}", 0) from None
 
@@ -100,7 +101,8 @@ def call(db, brand: str, cap_usd: float, endpoint: str, params: dict, http=_http
             raw, cost = http(ep, params, headers) if headers else http(ep, params)
         except TregError as e:
             status = e.args[2] if len(e.args) > 2 else None
-            if free_first and ep != endpoint and status is not None and status != 429:
+            by_treg = len(e.args) > 3 and e.args[3]
+            if free_first and ep != endpoint and status is not None and (status != 429 or by_treg):
                 FREE_USED_UP.add(endpoint)
                 continue
             dbm.record_call(db, brand, ep, params_json, e.args[1] if len(e.args) > 1 else estimate, "error", int((time.monotonic() - t0) * 1000))

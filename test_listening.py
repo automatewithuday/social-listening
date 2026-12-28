@@ -79,6 +79,21 @@ class T(unittest.TestCase):
                          [("getxapi.x.search.posts:free", 0.0, "ok"), ("treg.x.search.posts", treg.PRICES["treg.x.search.posts"], "ok")])
         self.assertEqual(dbm.spent_today(self.db, "t"), treg.PRICES["treg.x.search.posts"])
 
+    def test_tregs_own_429_on_the_free_id_switches_to_paid_without_waiting(self):
+        import io
+        from unittest import mock
+        from urllib.error import HTTPError
+        slept = []
+        def urlopen(req, timeout):
+            if req.full_url.find(":free") > 0:
+                raise HTTPError(req.full_url, 429, "", {"x-treg-error": "1", "x-treg-error-code": "sponsored_refused", "x-treg-cost-micro": "0"}, io.BytesIO(b"{}"))
+            res = mock.MagicMock(); res.read.return_value = b'{"tweets": []}'; res.headers = {"x-treg-cost-micro": "330"}; res.__enter__.return_value = res
+            return res
+        with mock.patch("urllib.request.urlopen", urlopen), mock.patch("time.sleep", slept.append), mock.patch.dict("os.environ", {"TREG_API_KEY": "k"}):
+            body = treg.call(self.db, "t", 1.0, "getxapi.x.search.posts", {"q": "a"})
+        self.assertEqual((body, slept), ({"tweets": []}, []))
+        self.assertEqual([tuple(r) for r in self.db.execute("select endpoint, status from calls")], [("getxapi.x.search.posts", "ok")])
+
     def test_a_429_on_the_free_id_is_an_error_not_a_switch_to_paid(self):
         def http(endpoint, params, headers=None):
             raise treg.TregError(f"{endpoint}: HTTP 429", 0, 429)
