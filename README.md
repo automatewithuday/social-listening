@@ -74,7 +74,9 @@ routed `treg.people.email.find` (Pro), not here.
 
 ## Spend
 
-Every Treg call writes a `calls` row with its real charge (the `x-treg-cost-micro` header). Before each call the day's total is
+Every direct endpoint is asked on its `:free` id first: Treg grants a few calls a day per endpoint at no cost, and a 4xx on
+the free id (other than 429) switches that endpoint to its paid id for the rest of the tick. Every Treg call writes a `calls`
+row with its real charge (the `x-treg-cost-micro` header); free calls appear with the `:free` suffix and $0. Before each call the day's total is
 checked against `daily_cap_usd`; at the cap, polling stops until midnight and one Slack line says so. No endpoint over $0.01 a call.
 
 ## From the founder

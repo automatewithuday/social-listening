@@ -30,15 +30,25 @@ ROUTED_X = {"output": {"posts": [{"id": "9", "url": "https://x.com/z/status/9", 
 
 
 class FakeHttp:
-    def __init__(self, fail=(), bodies=None):
+    """By default every :free id answers 402 (the day's free calls are gone), so the paid path is what most tests see."""
+    def __init__(self, fail=(), bodies=None, free=False):
         self.calls = []
+        self.free_attempts = []
         self.fail = set(fail)
         self.bodies = bodies or {}
+        self.free = free
 
     def __call__(self, endpoint, params, headers=None):
+        if endpoint.endswith(":free") and endpoint[: -len(":free")] in treg.PRICES:  # a direct id asked free-first
+            self.free_attempts.append(endpoint)
+            if not self.free:
+                raise treg.TregError(f"{endpoint}: HTTP 402 free calls used up", 0, 402)
+            raw, _ = self(endpoint[: -len(":free")], params, headers)
+            self.calls[-1] = (endpoint, params, headers)
+            return raw, 0.0
         self.calls.append((endpoint, params, headers))
         if endpoint in self.fail:
-            raise treg.TregError(f"{endpoint}: HTTP 500 boom", 0)
+            raise treg.TregError(f"{endpoint}: HTTP 500 boom", 0, 500)
         body = {"getxapi.x.search.posts": X_BODY, "scrapecreators.x.v1-linkedin-search-posts": LI_BODY, "crawl4ai.reddit.search.posts": RD_BODY,
                 "treg.x.search.posts": ROUTED_X, **self.bodies}.get(endpoint, {})
         return json.dumps(body).encode(), treg.PRICES[endpoint]
@@ -52,6 +62,29 @@ class T(unittest.TestCase):
     def setUp(self):
         self.db = dbm.connect(":memory:")
         self.http = FakeHttp()
+        treg.FREE_USED_UP.clear()
+
+    def test_free_id_first_then_paid_for_the_rest_of_the_tick(self):
+        treg.call(self.db, "t", 1.0, "getxapi.x.search.posts", {"q": "a"}, http=self.http)
+        treg.call(self.db, "t", 1.0, "getxapi.x.search.posts", {"q": "b"}, http=self.http)
+        self.assertEqual(self.http.free_attempts, ["getxapi.x.search.posts:free"])  # one 402, then no more free attempts
+        self.assertEqual([c[0] for c in self.http.calls], ["getxapi.x.search.posts"] * 2)
+        self.assertEqual([r[0] for r in self.db.execute("select endpoint from calls")], ["getxapi.x.search.posts"] * 2)
+
+    def test_free_call_costs_nothing_and_is_in_the_ledger_as_free(self):
+        http = FakeHttp(free=True)
+        treg.call(self.db, "t", 1.0, "getxapi.x.search.posts", {"q": "a"}, http=http)
+        treg.call(self.db, "t", 1.0, "treg.x.search.posts", {"q": "a"}, http=http)  # a routed id is never asked :free
+        self.assertEqual([tuple(r) for r in self.db.execute("select endpoint, cost_usd, status from calls order by id")],
+                         [("getxapi.x.search.posts:free", 0.0, "ok"), ("treg.x.search.posts", treg.PRICES["treg.x.search.posts"], "ok")])
+        self.assertEqual(dbm.spent_today(self.db, "t"), treg.PRICES["treg.x.search.posts"])
+
+    def test_a_429_on_the_free_id_is_an_error_not_a_switch_to_paid(self):
+        def http(endpoint, params, headers=None):
+            raise treg.TregError(f"{endpoint}: HTTP 429", 0, 429)
+        with self.assertRaises(treg.TregError):
+            treg.call(self.db, "t", 1.0, "getxapi.x.search.posts", {"q": "a"}, http=http)
+        self.assertNotIn("getxapi.x.search.posts", treg.FREE_USED_UP)
 
     def test_second_tick_inserts_nothing_and_hourly_jobs_wait(self):
         n1 = tick.poll(self.db, CFG, http=self.http)

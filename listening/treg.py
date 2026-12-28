@@ -47,14 +47,17 @@ class CapHit(Exception):
 
 
 class TregError(Exception):
-    pass
+    """args: (message, cost_usd, http_status or None)."""
+
+
+FREE_USED_UP = set()  # direct endpoints whose :free quota answered 4xx in this process (one tick); the paid id is used after that
 
 
 def _http(endpoint: str, params: dict, extra_headers: dict | None = None, retry: bool = True) -> tuple[bytes, float]:
     headers = {"x-treg-token": os.environ["TREG_API_KEY"], "content-type": "application/json", **(extra_headers or {})}
     if endpoint.startswith("treg."):  # a routed id: never past the per-call cap, whatever the waterfall tries
         headers.setdefault("x-treg-route-max-cost", str(PER_CALL_CAP_USD))
-    if endpoint in GET_ENDPOINTS:
+    if endpoint.split(":")[0] in GET_ENDPOINTS:
         req = urllib.request.Request(BASE + endpoint + "?" + urllib.parse.urlencode(params), headers=headers)
     else:
         req = urllib.request.Request(BASE + endpoint, data=json.dumps(params).encode(), headers=headers, method="POST")
@@ -68,7 +71,7 @@ def _http(endpoint: str, params: dict, extra_headers: dict | None = None, retry:
         if e.code == 429 and retry:  # getxapi rate-limits ten back-to-back searches; it says how long to wait
             time.sleep(min(_retry_after(e.read()), 15))
             return _http(endpoint, params, extra_headers, retry=False)
-        raise TregError(f"{endpoint}: HTTP {e.code} {e.read()[:300]!r}", cost) from None
+        raise TregError(f"{endpoint}: HTTP {e.code} {e.read()[:300]!r}", cost, e.code) from None
     except (urllib.error.URLError, TimeoutError, OSError) as e:  # network: the poll loop logs it and moves to the next term
         raise TregError(f"{endpoint}: {type(e).__name__} {e}", 0) from None
 
@@ -88,11 +91,19 @@ def call(db, brand: str, cap_usd: float, endpoint: str, params: dict, http=_http
     if spent + estimate > cap_usd:
         dbm.record_call(db, brand, endpoint, params_json, 0, "cap_hit", 0)
         raise CapHit(f"{brand}: spent ${spent:.4f} today, cap ${cap_usd:.2f}; polling stopped until midnight")
-    t0 = time.monotonic()
-    try:
-        raw, cost = http(endpoint, params, headers) if headers else http(endpoint, params)
-    except TregError as e:
-        dbm.record_call(db, brand, endpoint, params_json, e.args[1] if len(e.args) > 1 else estimate, "error", int((time.monotonic() - t0) * 1000))
-        raise
-    dbm.record_call(db, brand, endpoint, params_json, cost, "ok", int((time.monotonic() - t0) * 1000))
-    return json.loads(raw)
+    # A direct endpoint is asked on its :free id first: a few calls a day cost nothing. A 4xx other than 429 means the
+    # day's free calls are gone (or the request is over the free call cap), so the paid id follows at once.
+    free_first = not endpoint.startswith("treg.") and ":" not in endpoint and endpoint not in FREE_USED_UP
+    for ep in ([endpoint + ":free", endpoint] if free_first else [endpoint]):
+        t0 = time.monotonic()
+        try:
+            raw, cost = http(ep, params, headers) if headers else http(ep, params)
+        except TregError as e:
+            status = e.args[2] if len(e.args) > 2 else None
+            if free_first and ep != endpoint and status is not None and status != 429:
+                FREE_USED_UP.add(endpoint)
+                continue
+            dbm.record_call(db, brand, ep, params_json, e.args[1] if len(e.args) > 1 else estimate, "error", int((time.monotonic() - t0) * 1000))
+            raise
+        dbm.record_call(db, brand, ep, params_json, cost, "ok", int((time.monotonic() - t0) * 1000))
+        return json.loads(raw)
