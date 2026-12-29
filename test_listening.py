@@ -167,6 +167,22 @@ class T(unittest.TestCase):
         self.assertIsNone(sources.enrich(self.db, CFG, {"id": "x:6", "platform": "x", "text": "plain", "reply_to": None}, http=http))
         self.assertEqual(http.calls[0][0], "treg.reddit.post.detail:free")
 
+    def test_routed_x_reply_recovers_its_parent_from_its_own_detail(self):
+        from listening import sources
+        self.http.bodies["getxapi.x.post.detail"] = {"data": {"text": "parent text", "author": {"userName": "rahul"}}}
+        calls = []
+        def http(endpoint, params, headers=None):
+            calls.append((endpoint, params.get("id")))
+            if endpoint.endswith("post.detail") and params["id"] == "9":   # the reply's own detail names its parent
+                return json.dumps({"data": {"text": "@rahul great", "inReplyToId": "77"}}).encode(), treg.PRICES["getxapi.x.post.detail"]
+            return self.http(endpoint, params, headers)
+        p = {"id": "x:9", "platform": "x", "text": "@rahul great", "reply_to": None}
+        self.assertEqual(sources.enrich(self.db, CFG, p, http=http), "replying to @rahul: parent text\n\n@rahul great")
+        self.assertEqual([c for c in calls if c[0] == "getxapi.x.post.detail"], [("getxapi.x.post.detail", "9"), ("getxapi.x.post.detail", "77")])
+        self.assertIsNone(sources.enrich(self.db, CFG, {"id": "x:8", "platform": "x", "text": "no at sign", "reply_to": None}, http=http))  # not a reply: no call
+        routed = sources.normalise_routed("x", {"output": {"posts": [{"id": "5", "url": "https://x.com/a/status/5", "text": "@b hi", "in_reply_to_id": "4"}]}}, "t", "brand", "acme")
+        self.assertEqual(routed[0]["reply_to"], "4")
+
     def test_due_logic(self):
         self.assertTrue(dbm.due(self.db, "t", "j", 55))
         dbm.mark_run(self.db, "t", "j")

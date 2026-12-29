@@ -83,7 +83,8 @@ def normalise_routed(platform: str, body: dict, brand: str, list_: str, term: st
         text = p.get("text") or p.get("description") or p.get("title") or ""
         out.append(_base(brand, platform, list_, term, id=f"{platform}:{pid}", author=author, author_url=author_url,
                          author_followers=a.get("followers"), url=url, text=text,
-                         posted_at=_local(p.get("created_at") or p.get("created") or p.get("posted_at") or p.get("date"))))
+                         posted_at=_local(p.get("created_at") or p.get("created") or p.get("posted_at") or p.get("date")),
+                         reply_to=p.get("in_reply_to_id") or p.get("inReplyToId") or p.get("reply_to_id")))
     return out
 
 
@@ -181,12 +182,17 @@ def enrich(db, cfg, p, http=None) -> str | None:
         body = treg.call(db, cfg["name"], cfg["daily_cap_usd"], "treg.reddit.post.detail:free", {"post_id": "t3_" + p["id"].split(":", 1)[1]}, **kw)
         md = (((body.get("output") or {}).get("post") or {}).get("content") or {}).get("markdown") or ""
         return f"{p['text']}\n{md[:4000]}" if md.strip() else None
-    if p["platform"] == "x" and p.get("reply_to"):
-        body = treg.call(db, cfg["name"], cfg["daily_cap_usd"], "getxapi.x.post.detail", {"id": str(p["reply_to"])}, **kw)
-        d = body.get("data") or {}
-        if d.get("text"):
-            who = (d.get("author") or {}).get("userName")
-            return f"replying to {'@' + who if who else 'a post'}: {d['text'][:1500]}\n\n{p['text']}"
+    if p["platform"] == "x":
+        parent = p.get("reply_to")
+        if not parent and p["text"].lstrip().startswith("@"):  # a routed answer carries no reply id; the post's own detail does
+            body = treg.call(db, cfg["name"], cfg["daily_cap_usd"], "getxapi.x.post.detail", {"id": p["id"].split(":", 1)[1]}, **kw)
+            parent = (body.get("data") or {}).get("inReplyToId")
+        if parent:
+            body = treg.call(db, cfg["name"], cfg["daily_cap_usd"], "getxapi.x.post.detail", {"id": str(parent)}, **kw)
+            d = body.get("data") or {}
+            if d.get("text"):
+                who = (d.get("author") or {}).get("userName")
+                return f"replying to {'@' + who if who else 'a post'}: {d['text'][:1500]}\n\n{p['text']}"
     return None
 
 
