@@ -6,6 +6,7 @@ daily_cap_usd = 1.50          # treg spend per local day; polling stops when it 
 alert_max_age_days = 14       # a post older than this is stored and tagged but never alerted
 
 what = "sells mailboxes and sending domains for cold email"   # one line the tagger reads
+staff = ["Jane Founder", "janefounder"]                       # founders and team, names or handles: their posts are never alerted, never a mention
 brand_terms = ["examplebrand", "@examplebrand"]               # searched on every platform
 brand_patterns = ["examplebrand", "example brand"]            # a post whose text contains one of these is a brand mention: never noise, always in Slack
 # A spelling that also means something else ("inbox kit": vape kits, model kits) is a mention only next to a cold-email word

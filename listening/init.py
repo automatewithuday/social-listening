@@ -19,11 +19,12 @@ from . import sources, tagger, treg
 from .slack import post as slack_post
 
 STEPS = 9
-LISTS = ("brand_terms", "brand_patterns", "brand_patterns_in_context", "brand_context", "competitors", "also_competitors", "pain_words", "reddit_subreddits")
+LISTS = ("staff", "brand_terms", "brand_patterns", "brand_patterns_in_context", "brand_context", "competitors", "also_competitors", "pain_words", "reddit_subreddits")
 
 
 class Profile(BaseModel):
     what: str
+    staff: list[str]
     brand_terms: list[str]
     brand_patterns: list[str]
     brand_patterns_in_context: list[str]
@@ -36,6 +37,7 @@ class Profile(BaseModel):
 
 PROFILE_PROMPT = """You set up a social listening tool for a brand. From the brand's name, handle and website text, fill in every field.
 - what: one line, "sells X for Y", what the tagger reads to understand the brand
+- staff: founders and team members named on the site, as names and handles; their posts are never leads or mentions
 - brand_terms: spellings searched on X, LinkedIn and Reddit: the name, the @handle, a common one-word or two-word variant
 - brand_patterns: lowercase spellings that, when found in a post's text, mean the brand is named (the unambiguous ones)
 - brand_patterns_in_context: spellings that also mean something else (a two-word split, a generic word); count only next to a context word
@@ -120,6 +122,7 @@ daily_cap_usd = {cfg['daily_cap_usd']}          # treg spend per local day; poll
 alert_max_age_days = {cfg['alert_max_age_days']}       # a post older than this is stored and tagged but never alerted
 
 what = {j(cfg['what'])}   # one line the tagger reads
+staff = {j(cfg['staff'])}   # founders and team, names or handles: their posts are never alerted, never a mention
 brand_terms = {j(cfg['brand_terms'])}               # searched on every platform
 brand_patterns = {j(cfg['brand_patterns'])}            # a post whose text contains one of these is a brand mention: never noise, always in Slack
 # A spelling that also means something else is a mention only next to a word from brand_context

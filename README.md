@@ -199,7 +199,9 @@ Rules that took real mistakes to learn, now written into the prompt:
   ("inbox kit" is also vape kits and model kits) counts only when a cold-email word sits next to it.
 - **A lesson about spam is still a lead.** Someone who writes "we burned 12 domains, here is what we learned" is
   about to buy new ones. Domain warm-up takes weeks, so this is the moment to be in the conversation.
-- **Staff and sellers never alert.** However good the post, a competitor's founder is not a lead.
+- **Staff and sellers never alert.** However good the post, a competitor's founder is not a lead. Your own founders
+  go in the brand file's `staff` list: the model once called a founder's launch post "seller praise" and it reached
+  Slack as a mention. A name or handle on that list is always `provider_staff`, whatever the model says.
 - **The draft never guesses.** It quotes the post's own words and asks one specific question. No prices, no
   features, no promises.
 
@@ -338,7 +340,7 @@ flowchart TB
 | 1 | nothing | Checks Sonnet can run: `claude` CLI on a subscription, or an API key in `.env`. Loads an existing `.env`. | none |
 | 2 | Treg key, Slack webhook, TypeSafe key (optional) | Saves each to `.env`. Skips any already set. Never prints a value. | none |
 | 3 | brand name, website URL | Fetches the homepage, strips it to text, finds X, LinkedIn and Reddit links. Proposes the X handle. | 1 HTTP fetch |
-| 4 | nothing | Sonnet drafts `what`, `brand_terms`, `brand_patterns`, context words, up to 5 `competitors`, `also_competitors`, 5 to 8 `pain_words`, `reddit_subreddits`. Subreddits linked from the site are added. | 1 Sonnet call |
+| 4 | nothing | Sonnet drafts `what`, `staff` (founders named on the site), `brand_terms`, `brand_patterns`, context words, up to 5 `competitors`, `also_competitors`, 5 to 8 `pain_words`, `reddit_subreddits`. Subreddits linked from the site are added. | 1 Sonnet call |
 | 5 | Enter, or a new comma-separated list per field | Replaces any list you retype. Caps competitors at five. | none |
 | 6 | nothing | Searches the brand term on X, LinkedIn and Reddit. Prints count, three sample posts and the cost from the ledger. A failed platform is reported and skipped. | 3 Treg searches |
 | 7 | numbers to pick, LinkedIn slugs | One X search over all pain words; the ten most-followed authors are offered. Display names from a router fallback are filtered out. | 1 Treg search |
@@ -388,6 +390,7 @@ daily_cap_usd = 1.50          # Treg spend per day; polling stops when reached
 alert_max_age_days = 14       # older posts are stored and tagged but never alerted (3 is a good value once you trust it)
 
 what = "sells mailboxes and sending domains for cold email"   # one line the tagger reads
+staff = ["Jane Founder", "janefounder"]                        # founders and team, names or handles: never alerted, never a mention
 brand_terms = ["mybrand", "@mybrand"]                          # searched on every platform
 brand_patterns = ["mybrand", "my brand"]                       # if the text contains one of these it is a brand mention: never noise
 brand_patterns_in_context = ["my brand"]                       # ambiguous spellings: a mention only next to a word from brand_context

@@ -37,8 +37,9 @@ class TaggedBatch(BaseModel):
 
 def system_prompt(cfg) -> str:
     comps = ", ".join(cfg["competitors"] + cfg.get("also_competitors", []))
+    staff = f"\nKnown staff of {cfg['name']} (always provider_staff): {', '.join(cfg['staff'])}." if cfg.get("staff") else ""
     return f"""You read social media posts for "{cfg['name']}" (X handle @{cfg['x_handle']}), which {cfg.get('what', 'sells email infrastructure for cold outreach')}.
-Competitors: {comps}, and any other company selling mailboxes, domains, warmup or sending tools for cold email.
+Competitors: {comps}, and any other company selling mailboxes, domains, warmup or sending tools for cold email.{staff}
 
 First decide WHO is writing (role):
 - buyer: a founder, SDR, GTM or growth person who runs or wants to run cold email, and also an agency or consultant that runs cold email for clients: it buys mailboxes and domains
@@ -150,7 +151,7 @@ async def _jev_batch(cfg, rows) -> list[Judged]:
     from typesafe_sdk import AsyncTypeSafeClient, Choice, Noul
     b = cfg["name"]
     comps = ", ".join(cfg["competitors"] + cfg.get("also_competitors", []))
-    ctx = f"{b} (X handle @{cfg['x_handle']}) {cfg.get('what', 'sells email infrastructure for cold outreach')}. Competitors: {comps}."
+    ctx = f"{b} (X handle @{cfg['x_handle']}) {cfg.get('what', 'sells email infrastructure for cold outreach')}. Competitors: {comps}." + (f" Known staff of {b}: {', '.join(cfg['staff'])}." if cfg.get("staff") else "")
     qs = {"role": Choice(instructions=f"{ctx} Who wrote `post.text`? Use `post.author` and `post.platform` as clues.", criteria=ROLES),
           "tag": Choice(instructions=f"{ctx} Which one tag fits `post.text`?", criteria=_jev_criteria(cfg)),
           "in_market": Noul(instructions=f"{ctx} Is the author of `post.text` a buyer who has the problem {b} solves, or is in the market for it, right now?")}
@@ -203,9 +204,24 @@ def mentions_brand(cfg, text: str) -> bool:
     return any(w.lower() in t for w in context)
 
 
-def is_outsider_mention(cfg, text: str, role: str) -> bool:
+def _get(row, key):
+    return row[key] if key in row.keys() else None  # sqlite Row and dict alike
+
+
+def is_staff(cfg, author: str | None, author_url: str | None = None) -> bool:
+    """Known staff (cfg.staff: names or handles) and the brand's own X handle, matched against the author and their URL.
+    A founder's post is never a lead, never a mention, whatever the model thinks the role is."""
+    squash = lambda v: v.lower().lstrip("@").replace(" ", "")  # "Rahul Lakhaney" is the handle RahulLakhaney without a space
+    names = {squash(n) for n in (cfg.get("staff") or []) + [cfg.get("x_handle") or ""] if n}
+    seen = {squash(author)} if author else set()
+    if author_url:
+        seen.add(squash(author_url.rstrip("/").split("/")[-1]))  # the handle or slug at the end of a profile URL
+    return bool(names & seen)
+
+
+def is_outsider_mention(cfg, text: str, role: str, author: str | None = None, author_url: str | None = None) -> bool:
     """A real mention: the brand is named, by someone who is not staff and is not pushing a referral link."""
-    return mentions_brand(cfg, text) and role != "provider_staff" and not AFFILIATE.search(text or "")
+    return mentions_brand(cfg, text) and role != "provider_staff" and not is_staff(cfg, author, author_url) and not AFFILIATE.search(text or "")
 
 
 def ask_cascade(system: str, rows, *, cfg, judge=None, draft=None) -> list[Tagged]:
@@ -213,7 +229,7 @@ def ask_cascade(system: str, rows, *, cfg, judge=None, draft=None) -> list[Tagge
     Sonnet sees every alert candidate and every outsider brand mention; an outsider mention is never left as noise."""
     judged = (judge or jev_judge)(cfg, rows)
     by_id = {r["id"]: r for r in rows}
-    mention = {j.id: is_outsider_mention(cfg, by_id[j.id]["text"], j.role) for j in judged}
+    mention = {j.id: is_outsider_mention(cfg, by_id[j.id]["text"], j.role, by_id[j.id]["author"], _get(by_id[j.id], "author_url")) for j in judged}
     need = [by_id[j.id] for j in judged if j.tag in ALERT_TAGS or mention[j.id]]
     notes = {j.id: f"proposed tag: {j.tag} ({j.tag_p:.0%})\nproposed author role: {j.role} ({j.role_p:.0%})" for j in judged}
     drafts = (draft or sonnet_drafts)(system, need, notes) if need else {}
@@ -243,9 +259,14 @@ def tag_untagged(db, cfg, ask, log=print) -> int:
         except Exception as e:  # model or key trouble: leave these rows untagged for the next tick, let alerts and harvest run
             log(f"tagging failed, {len(rows)} posts left for the next tick: {str(e)[:200]}")
             return done
+        by_id = {r["id"]: r for r in rows}
         for t in tagged:
             if t.id not in ids:
                 continue
+            if is_staff(cfg, by_id[t.id]["author"], _get(by_id[t.id], "author_url")):  # the config knows better than the model
+                t.role, t.is_lead = "provider_staff", False
+                if t.tag not in ("trend", "noise"):
+                    t.tag = "trend"
             draft = t.draft_reply.strip() if t.tag in ALERT_TAGS else ""
             db.execute("update mentions set tag = ?, role = ?, reason = ?, draft_reply = ?, is_lead = ? where id = ?",
                        (t.tag, t.role, dbm.clean(t.reason), dbm.clean(draft), int(t.is_lead), t.id))
@@ -279,11 +300,11 @@ def alert_pending(db, cfg, send, log=print) -> int:
             and (role is null and tag != 'noise' or role is not null and role != 'provider_staff')
             and (posted_at is null or posted_at >= ?) order by posted_at""",
         (cfg["name"], *ALERT_TAGS, dbm.today(max_age))).fetchall()
-    mentions = [r for r in others if is_outsider_mention(cfg, r["text"], r["role"] or "other")]
+    mentions = [r for r in others if is_outsider_mention(cfg, r["text"], r["role"] or "other", r["author"], r["author_url"])]
     from .slack import format_alert, format_mention
     n = dups = 0
     for r, fmt in [(r, format_alert) for r in alerts] + [(r, format_mention) for r in mentions]:
-        if _already_alerted(db, r):
+        if _already_alerted(db, r) or is_staff(cfg, r["author"], r["author_url"]):
             dups += 1
         else:
             send(fmt(r))

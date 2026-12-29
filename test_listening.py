@@ -183,6 +183,27 @@ class T(unittest.TestCase):
         routed = sources.normalise_routed("x", {"output": {"posts": [{"id": "5", "url": "https://x.com/a/status/5", "text": "@b hi", "in_reply_to_id": "4"}]}}, "t", "brand", "acme")
         self.assertEqual(routed[0]["reply_to"], "4")
 
+    def test_known_staff_never_alert_and_never_count_as_a_mention(self):
+        from listening.tagger import is_outsider_mention
+        cfg = {**CFG, "staff": ["Rahul Lakhaney", "abbassomji"], "brand_patterns": ["acme"]}
+        rows = [{"id": "x:1", "brand": "t", "platform": "x", "list": "brand", "term": "acme", "author": "RahulLakhaney", "author_url": "https://x.com/RahulLakhaney", "url": "u1", "text": "we doubled acme to $18m, which provider should I pick?", "posted_at": None},
+                {"id": "li:2", "brand": "t", "platform": "linkedin", "list": "brand", "term": "acme", "author": "Abbas Somji", "author_url": "https://linkedin.com/in/abbassomji", "url": "u2", "text": "acme soft launch made $2,241", "posted_at": None},
+                {"id": "x:3", "brand": "t", "platform": "x", "list": "brand", "term": "acme", "author": "fan", "author_url": None, "url": "u3", "text": "acme is great", "posted_at": None}]
+        for r in rows:
+            dbm.insert_mention(self.db, r)
+        model = lambda system, rs: [Tagged(id=r["id"], role="buyer", tag="lead" if r["id"] == "x:1" else "praise", reason="", draft_reply="Which one?", is_lead=True) for r in rs]
+        tag_untagged(self.db, cfg, model, log=lambda s: None)
+        got = {r["id"]: (r["tag"], r["role"], r["is_lead"]) for r in self.db.execute("select id, tag, role, is_lead from mentions")}
+        self.assertEqual(got["x:1"], ("trend", "provider_staff", 0))      # the model said lead; the config says founder
+        self.assertEqual(got["li:2"], ("trend", "provider_staff", 0))     # a founder's own praise is marketing: trend
+        sent = []
+        alert_pending(self.db, cfg, sent.append, log=lambda s: None)
+        self.assertEqual(len(sent), 1)
+        self.assertIn("@fan", sent[0])                                      # only the outsider's praise is a mention
+        self.assertFalse(is_outsider_mention(cfg, "acme rocks", "other", "Abbas Somji", None))
+        self.assertTrue(is_outsider_mention(cfg, "acme rocks", "other", "someone", None))
+        self.assertTrue(is_outsider_mention(cfg, "acme rocks", "other"))     # old callers without an author still work
+
     def test_due_logic(self):
         self.assertTrue(dbm.due(self.db, "t", "j", 55))
         dbm.mark_run(self.db, "t", "j")
@@ -391,7 +412,7 @@ class MorningNote(unittest.TestCase):
 
 # ---- listening init ---------------------------------------------------------------------------------------------------
 
-PROFILE = {"what": "sells mailboxes for cold email", "brand_terms": ["acme", "@acme"], "brand_patterns": ["acme"],
+PROFILE = {"what": "sells mailboxes for cold email", "staff": ["Jane"], "brand_terms": ["acme", "@acme"], "brand_patterns": ["acme"],
            "brand_patterns_in_context": ["ac me"], "brand_context": ["mailbox", "spam"], "competitors": ["zed", "yon"],
            "also_competitors": [], "pain_words": ["spam", "warmup"], "reddit_subreddits": ["Coldemailing"]}
 SITE = '<html><a href="https://x.com/AcmeHQ">X</a><a href="https://www.reddit.com/r/EmailOutreach">r</a><p>Acme sells mailboxes</p></html>'
@@ -424,7 +445,7 @@ class InitT(unittest.TestCase):
     def test_init_writes_env_brand_file_and_sends_slack(self):
         import os
         import tomllib
-        cfg = self.wizard(["acme", "acme.example", "", "", *[""] * 8, "1", "", "abc", "3"])  # name, site, handle, what, 8 lists, pick @umair, no li, bad cap -> default, age
+        cfg = self.wizard(["acme", "acme.example", "", "", *[""] * 9, "1", "", "abc", "3"])  # name, site, handle, what, 9 lists, pick @umair, no li, bad cap -> default, age
         toml = tomllib.loads((self.root / "brands" / "acme.toml").read_text())
         self.assertEqual((toml["name"], toml["x_handle"], toml["what"]), ("acme", "AcmeHQ", PROFILE["what"]))   # handle from the site's X link
         self.assertEqual(toml["reddit_subreddits"], ["Coldemailing", "EmailOutreach"])                           # subreddit linked from the site added
@@ -441,7 +462,7 @@ class InitT(unittest.TestCase):
 
     def test_init_review_replaces_a_list(self):
         import tomllib
-        answers = ["acme", "", "myhandle", "sells domains", "", "", "", "", "rival a, rival b", "", "", "", "", "", "", ""]
+        answers = ["acme", "", "myhandle", "sells domains", "", "", "", "", "", "rival a, rival b", "", "", "", "", "", "", ""]
         self.wizard(answers)
         toml = tomllib.loads((self.root / "brands" / "acme.toml").read_text())
         self.assertEqual((toml["x_handle"], toml["what"], toml["competitors"]), ("myhandle", "sells domains", ["rival a", "rival b"]))
@@ -449,7 +470,7 @@ class InitT(unittest.TestCase):
     def test_init_refuses_to_overwrite_without_yes(self):
         (self.root / "brands").mkdir()
         (self.root / "brands" / "acme.toml").write_text("name = 'acme'\n")
-        out = self.wizard(["acme", "", "", "", *[""] * 8, "", "", "", "", "no"])
+        out = self.wizard(["acme", "", "", "", *[""] * 9, "", "", "", "", "no"])
         self.assertIsNone(out)
         self.assertEqual((self.root / "brands" / "acme.toml").read_text(), "name = 'acme'\n")
         self.assertEqual(self.sent, [])
