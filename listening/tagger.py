@@ -50,14 +50,15 @@ Then give exactly one tag:
 - complaint: a buyer is unhappy with {cfg['name']} or reports a problem with it
 - question: a buyer asks a how-to that {cfg['name']} could answer: setup, deliverability, warmup, suspensions, how it works (not which provider to pick: that is lead)
 - praise: someone recommends or thanks {cfg['name']}
-- problem: a buyer describes a live deliverability problem in their own operation right now (mailboxes or domains suspended or burned, landing in spam, warmup not working, bounces) without asking for anything
+- problem: a buyer describes a deliverability problem in their own cold email operation (mailboxes or domains suspended, burned or blocklisted, landing in spam, warmup not working, bounces, a low deliverability score) without asking for anything. It counts even when told as a lesson or with a fix under way: a buyer who just hit this is about to buy or rebuild domains and mailboxes
 - lead: a buyer asks which mailbox, domain or warmup provider to pick, or says they intend to buy, switch or add mailboxes or domains, for their own cold email operation
 - competitor: a buyer compares providers, asks about switching, or complains about a competitor
 - trend: industry news or observation with no reply to make, including competitor marketing, launches, events and staff posts, and provider announcements
 - noise: unrelated, spam, job ads, link-only, {cfg['name']}'s own staff or brand account, sellers and affiliates
 
 Provider staff and sellers are never lead, question, problem or competitor: tag them trend or noise.
-A buyer who shares results, numbers or a lesson learned, with no live problem of their own, no ask and no intent to buy, is trend.
+A buyer who shares results, numbers or a lesson learned, with no deliverability problem of their own, no ask and no intent to buy, is trend.
+A buyer who paused sending, or bought, replaced or is warming domains or mailboxes after landing in spam, is lead: they are setting up new infrastructure now, even when the post reads as a lesson.
 A buyer or agency that names {cfg['name']} in its own stack, recommends it, or describes using it is praise, never noise.
 reason: one short sentence that names who is writing and why the tag. is_lead: true only when the author is a buyer with the problem or in the market.
 draft_reply: for complaint, question, problem, lead and competitor only, under 50 words, as the founder: first reflect the post's own words, then ask one specific question or offer to look into it. For problem, give one concrete tip drawn from the post's own facts, then ask one question. If the post does not say why, ask why; never guess a cause. Quote the post's exact words; if a phrase is ambiguous, do not interpret it. No prices, features, promises or claims about {cfg['name']}. For praise, trend and noise, draft_reply is an empty string.
@@ -65,7 +66,7 @@ Return every post id you were given, once."""
 
 
 def _posts_text(rows) -> str:
-    return "\n\n".join(f"id: {r['id']}\nplatform: {r['platform']}\nauthor: {r['author']}\nfound by: {r['list']} / {r['term']}\ntext: {r['text'][:1500]}" for r in rows)
+    return "\n\n".join(f"id: {r['id']}\nplatform: {r['platform']}\nauthor: {r['author']}\nfound by: {r['list']} / {r['term']}\ntext: {r['text'][:3000]}" for r in rows)
 
 
 def claude(system: str, user: str, schema: dict | None = None) -> dict:
@@ -129,8 +130,8 @@ def _jev_criteria(cfg) -> dict:
     return {"complaint": f"the author is unhappy with {b} or reports a problem with it",
             "question": f"the author asks a how-to that {b} could answer: setup, deliverability, warmup, suspensions, how it works (not which provider to pick)",
             "praise": f"the author recommends or thanks {b}, or names {b} in their own stack or describes using it",
-            "problem": "the author, a buyer, describes a live deliverability problem in their own operation right now (mailboxes or domains suspended or burned, landing in spam, warmup not working, bounces) without asking for anything",
-            "lead": "the author asks which mailbox, domain or warmup provider to pick, or says they intend to buy, switch or add mailboxes or domains, for their own cold email operation (describing a problem or teaching a lesson with no ask is trend)",
+            "problem": "the author, a buyer, describes a deliverability problem in their own cold email operation (mailboxes or domains suspended, burned or blocklisted, landing in spam, warmup not working, bounces, a low deliverability score) without asking for anything; it counts even when told as a lesson or with a fix under way",
+            "lead": "the author asks which mailbox, domain or warmup provider to pick, or says they intend to buy, switch or add mailboxes or domains, for their own cold email operation, or reports buying, replacing or warming domains or mailboxes after landing in spam (a lesson with no problem of their own and no ask is trend)",
             "competitor": "the author compares providers, asks about switching, or complains about a competitor",
             "trend": "industry news or observation with no reply to make, including competitor marketing, launches, events, staff posts and provider announcements",
             "noise": f"unrelated, spam, job ads, link-only, {b}'s own staff or brand account, sellers and affiliates"}
@@ -155,7 +156,7 @@ async def _jev_batch(cfg, rows) -> list[Judged]:
           "in_market": Noul(instructions=f"{ctx} Is the author of `post.text` a buyer who has the problem {b} solves, or is in the market for it, right now?")}
     async with AsyncTypeSafeClient() as client:
         async def one(r):
-            res = await client.system_one(state={"post": {"text": r["text"][:1500], "author": r["author"], "platform": r["platform"], "found_by": f"{r['list']} / {r['term']}"}}, questions=qs)
+            res = await client.system_one(state={"post": {"text": r["text"][:3000], "author": r["author"], "platform": r["platform"], "found_by": f"{r['list']} / {r['term']}"}}, questions=qs)
             role, tag = res.choices["role"], res.choices["tag"]
             return Judged(id=r["id"], role=role.choice, role_p=role.probabilities[role.choice], tag=tag.choice, tag_p=tag.probabilities[tag.choice], in_market=res.nouls["in_market"].noul), tag.probabilities
         out = await asyncio.gather(*(one(r) for r in rows))
@@ -181,7 +182,7 @@ def sonnet_drafts(system: str, rows, notes: dict[str, str]) -> dict[str, Draft]:
     twice as often as Sonnet (measured on 120 stored posts: 29 vs 16, missing 1), so the final say on an alert stays with Sonnet.
     notes[id] is the classifier's proposal (tag and author role) shown above each post."""
     user = "Each post below was pre-tagged by a classifier. Confirm or correct the tag, then write draft_reply.\n\n" + "\n\n".join(
-        f"id: {r['id']}\n{notes[r['id']]}\nplatform: {r['platform']}\nauthor: {r['author']}\nfound by: {r['list']} / {r['term']}\ntext: {r['text'][:1500]}" for r in rows)
+        f"id: {r['id']}\n{notes[r['id']]}\nplatform: {r['platform']}\nauthor: {r['author']}\nfound by: {r['list']} / {r['term']}\ntext: {r['text'][:3000]}" for r in rows)
     res = claude(system, user, DraftBatch.model_json_schema())
     return {d.id: d for d in DraftBatch.model_validate(res["structured_output"]).posts} if res.get("structured_output") else {}
 
