@@ -329,13 +329,26 @@ CLI logged in to a Claude subscription (or an `ANTHROPIC_API_KEY`).
 
 ```bash
 git clone https://github.com/automatewithuday/social-listening.git && cd social-listening
-cp .env.example .env              # fill in TREG_API_KEY and SLACK_WEBHOOK_URL; TYPESAFE_API_KEY if you have one
-cp brands/example.toml brands/mybrand.toml   # edit: name, x_handle, brand_terms, competitors, pain_words, daily_cap_usd
 uv sync
-uv run python -m unittest test_listening.py                        # offline tests, no keys needed
-uv run --env-file .env python -m listening doctor                  # shows which keys are set and which database is in use
+uv run python -m listening init
+```
+
+`init` walks you through nine steps and writes everything itself. It asks for the Treg key and Slack webhook (saved to
+`.env`, never shown), then your brand name and website. It reads the homepage, finds your X handle from the site's
+links, and has Sonnet draft the brand file: what you sell, brand spellings, competitors, pain words, subreddits. You
+review each list (Enter keeps it, or type a replacement). It then runs one search per platform so you see real posts
+and the real cost, searches your pain words on X and lets you pick a watchlist from the most-followed people already
+talking about the problem, asks for the daily spend cap, writes `brands/<name>.toml`, sends one test line to Slack,
+and offers to run the first tick. It ends by printing the launchd command and the cloud checklist with your paths and
+brand filled in. About $0.01 of Treg and one Sonnet call.
+
+Then, any time:
+
+```bash
+uv run --env-file .env python -m listening doctor                  # which keys are set, which database, today's spend
 uv run --env-file .env python -m listening search x mybrand        # one real search; prints posts and what it cost
-uv run --env-file .env python -m listening tick                    # one full run; alerts print to the terminal if Slack is not set
+uv run --env-file .env python -m listening tick                    # one full run
+uv run python -m unittest test_listening.py                        # offline tests, no keys needed
 ```
 
 `doctor` output looks like this:
@@ -357,9 +370,9 @@ And the last line of a tick:
 [2026-12-29T10:50:12] mybrand: {"new": 14, "tagged": 14, "alerted": 2, "cap_hit": false, "harvested": 9}
 ```
 
-### The brand file
+### The brand file, by hand if you prefer
 
-`brands/mybrand.toml` is the only thing you write by hand. Every field with a comment:
+`init` writes `brands/mybrand.toml`; you can also copy `brands/example.toml` and fill it in yourself. Every field with a comment:
 
 ```toml
 name = "mybrand"
@@ -382,7 +395,7 @@ x = ["someone_worth_following"]
 linkedin = ["their-linkedin-slug"]
 ```
 
-Real brand files are gitignored. Every `.toml` in `brands/` is loaded; `--brand <name>` picks one, otherwise the first.
+Real brand files are gitignored. Every `.toml` in `brands/` is loaded; `--brand <name>` or `LISTENING_BRAND=<name>` picks one, otherwise the first.
 
 ### Run it every 10 minutes on a Mac
 
@@ -427,10 +440,10 @@ turso db tokens create listening                                    # copy the t
 
 npm install && npx trigger.dev@latest login
 # 1. Put your Trigger.dev project ref in trigger.config.ts
-# 2. Put your brand name in src/trigger/tick.ts (the --brand argument)
-# 3. In the Trigger.dev dashboard, set these environment variables:
+# 2. In the Trigger.dev dashboard, set these environment variables:
 #    TREG_API_KEY  SLACK_WEBHOOK_URL  ANTHROPIC_API_KEY  TYPESAFE_API_KEY
 #    TURSO_DATABASE_URL  TURSO_AUTH_TOKEN  TZ=Asia/Kolkata   (your timezone; it decides when "7 am" and "today" are)
+#    LISTENING_BRAND=mybrand   (optional with one brand file: the first one is used)
 npx trigger.dev@latest dev        # the schedule fires on your machine while this runs; good for a first test
 npx trigger.dev@latest deploy     # live
 ```
@@ -520,6 +533,7 @@ All run as `uv run --env-file .env python -m listening <command>`. Add `--brand 
 
 | Command | Does |
 |---|---|
+| `init` | Set up a new brand step by step: keys, website, Sonnet draft, review, test searches, watchlist, file, Slack test, first tick. Run without `--env-file`. |
 | `tick` | One full run: poll what is due, tag, alert, harvest, morning note if it is 7. |
 | `search <x\|linkedin\|reddit> <term>` | One search call. Prints the posts and the exact cost. Good for testing a new term. |
 | `tag` | Tag every untagged post now. |
@@ -529,7 +543,7 @@ All run as `uv run --env-file .env python -m listening <command>`. Add `--brand 
 | `migrate` | Copy the local SQLite file into Turso, once. |
 
 Tests: `uv run python -m unittest test_listening.py`. They run offline with fake HTTP and cover the cap, free-first,
-router fallback, dedupe, the hourly schedule, the tag-then-alert flow and the Jev-then-Sonnet cascade.
+router fallback, dedupe, the hourly schedule, the tag-then-alert flow, the Jev-then-Sonnet cascade and the init wizard.
 
 ---
 

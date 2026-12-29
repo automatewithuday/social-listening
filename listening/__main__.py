@@ -24,11 +24,20 @@ def brand(name: str | None) -> dict:
     return bs[0]
 
 
+def _ask(cfg):
+    """Who tags: Jev then Sonnet when TYPESAFE_API_KEY is set (read at call time: init may have just saved it), else Sonnet."""
+    if not os.environ.get("TYPESAFE_API_KEY"):
+        return tagger.ask_model
+    from functools import partial
+    return partial(tagger.ask_cascade, cfg=cfg)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="listening")
-    ap.add_argument("--brand", help="brand name (default: the first file in brands/)")
+    ap.add_argument("--brand", default=os.environ.get("LISTENING_BRAND"), help="brand name (default: $LISTENING_BRAND, else the first file in brands/)")
     ap.add_argument("--db", default=str(ROOT / "data" / "listening.db"))
     sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("init", help="set up a new brand step by step: keys, brand file, test searches, first tick")
     sub.add_parser("tick", help="poll what is due, tag, alert, harvest, morning note")
     s = sub.add_parser("search", help="one search call, prints the posts and the cost")
     s.add_argument("platform", choices=list(sources.SEARCH))
@@ -40,6 +49,14 @@ def main(argv=None):
     sub.add_parser("doctor", help="check keys, config, database, today's spend")
     sub.add_parser("migrate", help="copy the local SQLite file into Turso (TURSO_DATABASE_URL), once; existing rows are kept")
     a = ap.parse_args(argv)
+
+    if a.cmd == "init":
+        from . import init
+        from .harvest import harvest
+        init.load_env(ROOT / ".env")  # init runs without --env-file; Turso, if configured, is picked up here
+        db = dbm.connect(a.db)
+        tick_fn = lambda cfg, send: tick.run(db, cfg, send=send, ask=_ask(cfg), harvest=harvest, log=lambda s: print(f"[{dbm.now()}] {cfg['name']}: {s}", flush=True))
+        return 0 if init.run(ROOT, db, tick_fn=tick_fn) else 1
 
     cfg = brand(a.brand)
     db = dbm.connect(a.db)
@@ -82,10 +99,7 @@ def main(argv=None):
         print(f"{len(posts)} posts, ${row['cost_usd']:.5f}, {row['ms']} ms, {row['status']}; today ${dbm.spent_today(db, cfg['name']):.4f}")
         return
 
-    ask = tagger.ask_model
-    if os.environ.get("TYPESAFE_API_KEY"):
-        from functools import partial
-        ask = partial(tagger.ask_cascade, cfg=cfg)
+    ask = _ask(cfg)
     send = slack_post
     if not os.environ.get("SLACK_WEBHOOK_URL"):
         log("SLACK_WEBHOOK_URL not set: alerts are printed here, not sent")

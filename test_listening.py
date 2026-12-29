@@ -1,6 +1,7 @@
 """uv run python -m unittest test_listening.py  (offline: fake Treg, in-memory SQLite)"""
 import json
 import unittest
+import unittest.mock
 from datetime import datetime, timedelta, timezone
 
 from listening import db as dbm
@@ -370,3 +371,91 @@ class MorningNote(unittest.TestCase):
         with mock.patch.object(tagger, "claude", lambda system, user, schema=None: {"result": "line one\nline two"}):
             note = tagger.morning_note(db, {"name": "t"})
         self.assertEqual(note, "*t yesterday* · 5 posts · 2 alerted\nlead 1 · question 1 · praise 1 · trend 2\n\nline one\nline two")
+
+
+# ---- listening init ---------------------------------------------------------------------------------------------------
+
+PROFILE = {"what": "sells mailboxes for cold email", "brand_terms": ["acme", "@acme"], "brand_patterns": ["acme"],
+           "brand_patterns_in_context": ["ac me"], "brand_context": ["mailbox", "spam"], "competitors": ["zed", "yon"],
+           "also_competitors": [], "pain_words": ["spam", "warmup"], "reddit_subreddits": ["Coldemailing"]}
+SITE = '<html><a href="https://x.com/AcmeHQ">X</a><a href="https://www.reddit.com/r/EmailOutreach">r</a><p>Acme sells mailboxes</p></html>'
+
+
+class InitT(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        (self.root / ".env.example").write_text("TREG_API_KEY=\nSLACK_WEBHOOK_URL=\n")
+        self.db = dbm.connect(":memory:")
+        self.sent = []
+        self.env = unittest.mock.patch.dict("os.environ", {"ANTHROPIC_API_KEY": "x"}, clear=True)
+        self.env.start()
+        treg.FREE_USED_UP.clear()
+
+    def tearDown(self):
+        self.env.stop()
+        self.tmp.cleanup()
+
+    def wizard(self, answers, secrets=("treg-k", "slack-k", ""), http=None):
+        from listening import init
+        answers, secrets = list(answers), list(secrets)
+        return init.run(self.root, self.db, ask=lambda s, u, schema: {"structured_output": PROFILE}, http=http or FakeHttp(),
+                        fetch=lambda url: SITE, input_fn=lambda prompt: answers.pop(0) if answers else "",
+                        secret_fn=lambda prompt: secrets.pop(0), send=self.sent.append, log=lambda s: None)
+
+    def test_init_writes_env_brand_file_and_sends_slack(self):
+        import os
+        import tomllib
+        cfg = self.wizard(["acme", "acme.example", "", "", *[""] * 8, "1", "", "abc", "3"])  # name, site, handle, what, 8 lists, pick @umair, no li, bad cap -> default, age
+        toml = tomllib.loads((self.root / "brands" / "acme.toml").read_text())
+        self.assertEqual((toml["name"], toml["x_handle"], toml["what"]), ("acme", "AcmeHQ", PROFILE["what"]))   # handle from the site's X link
+        self.assertEqual(toml["reddit_subreddits"], ["Coldemailing", "EmailOutreach"])                           # subreddit linked from the site added
+        self.assertEqual(toml["watchlist"]["x"], ["umair"])                                                       # most-followed author of the pain search
+        self.assertEqual((toml["daily_cap_usd"], toml["alert_max_age_days"]), (1.5, 3))
+        env = (self.root / ".env").read_text()
+        self.assertIn("TREG_API_KEY=treg-k", env)
+        self.assertIn("SLACK_WEBHOOK_URL=slack-k", env)
+        self.assertNotIn("TYPESAFE", env)
+        self.assertEqual(os.environ["TREG_API_KEY"], "treg-k")
+        self.assertEqual(len(self.sent), 1)
+        self.assertGreaterEqual(len(self.db.execute("select * from calls").fetchall()), 4)      # every search went through the ledger
+        self.assertEqual(cfg["competitors"], ["zed", "yon"])
+
+    def test_init_review_replaces_a_list(self):
+        import tomllib
+        answers = ["acme", "", "myhandle", "sells domains", "", "", "", "", "rival a, rival b", "", "", "", "", "", "", ""]
+        self.wizard(answers)
+        toml = tomllib.loads((self.root / "brands" / "acme.toml").read_text())
+        self.assertEqual((toml["x_handle"], toml["what"], toml["competitors"]), ("myhandle", "sells domains", ["rival a", "rival b"]))
+
+    def test_init_refuses_to_overwrite_without_yes(self):
+        (self.root / "brands").mkdir()
+        (self.root / "brands" / "acme.toml").write_text("name = 'acme'\n")
+        out = self.wizard(["acme", "", "", "", *[""] * 8, "", "", "", "", "no"])
+        self.assertIsNone(out)
+        self.assertEqual((self.root / "brands" / "acme.toml").read_text(), "name = 'acme'\n")
+        self.assertEqual(self.sent, [])
+
+    def test_init_stops_without_a_required_key(self):
+        self.assertIsNone(self.wizard(["acme"], secrets=("", "", "")))
+        self.assertFalse((self.root / "brands").exists())
+
+    def test_env_loader_drops_inline_comments(self):
+        import os
+        from listening import init
+        (self.root / ".env").write_text("A=1   # note\nB=\n# C=3\nD='q'\n")
+        init.load_env(self.root / ".env")
+        self.assertEqual((os.environ["A"], os.environ.get("B"), os.environ.get("C"), os.environ["D"]), ("1", None, None, "q"))
+
+    def test_brand_default_from_env(self):
+        import contextlib
+        import io
+        import os
+        from listening.__main__ import main
+        os.environ["LISTENING_BRAND"] = "example"
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            main(["--db", ":memory:", "doctor"])
+        self.assertIn("brand: example", out.getvalue())
