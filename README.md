@@ -407,6 +407,15 @@ linkedin = ["their-linkedin-slug"]
 
 Real brand files are gitignored. Every `.toml` in `brands/` is loaded; `--brand <name>` or `LISTENING_BRAND=<name>` picks one, otherwise the first.
 
+**The `staff` list.** Put your founders, team and brand accounts here, as names or handles, in whatever spellings
+appear on each platform ("Jane Founder" for LinkedIn, "janefounder" for X). The brand's `x_handle` is always
+included. A post by anyone on the list is forced to role `provider_staff`: it is never a Slack alert and never a
+brand mention, whatever the model thinks, and an alert tag the model picked becomes `trend`. Matching is exact on the
+author's name or profile slug with spaces removed, so a founder with a common first name does not catch strangers.
+Replies to a founder's post by outsiders still count. `init` asks Sonnet to find founders on the website; add anyone
+it missed, and agency founders your company has acquired. A change to this list reaches the cloud on the next
+`npx trigger.dev@latest deploy`.
+
 ### Run it every 10 minutes on a Mac
 
 ```bash
