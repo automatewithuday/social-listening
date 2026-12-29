@@ -1,7 +1,7 @@
 [project]
 name = "listening"
 version = "0.1.0"
-description = "Watches X, LinkedIn and Reddit for a brand; Haiku tags every post, Slack gets the ones that need a reply"
+description = "Watches X, LinkedIn and Reddit for a brand; Claude tags every post, Slack gets the ones that need a reply with a draft"
 requires-python = ">=3.12"
 dependencies = [
     "anthropic>=2.25.0",

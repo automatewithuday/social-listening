@@ -12,7 +12,7 @@ create table if not exists mentions (
   text             text not null,
   posted_at        text,
   found_at         text not null,
-  tag              text,                  -- complaint | question | praise | lead | competitor | trend | noise
+  tag              text,                  -- complaint | question | problem | praise | lead | competitor | trend | noise
   reason           text,
   draft_reply      text,
   is_lead          integer,
