@@ -116,23 +116,10 @@ job is finding the 1 in 10 that is not.
 One "tick" runs every 10 minutes. Here is what happens inside it.
 
 ```mermaid
-flowchart TD
-    S([Tick starts]) --> C{Under today's<br/>spend cap?}
-    C -- no --> STOP[Log it, Slack once a day,<br/>skip polling until midnight]
-    C -- yes --> P1[Search X for brand terms<br/>every tick]
-    P1 --> P2{Hour passed since<br/>the last hourly job?}
-    P2 -- yes --> P3[Search X for competitors + pain words<br/>Search LinkedIn: brand, competitors, pain<br/>Search Reddit: brand, competitors, pain<br/>Read the watchlist's latest posts]
-    P2 -- no --> DD
-    P3 --> DD[Dedupe: skip any post already stored<br/>Skip anything older than 14 days]
-    DD --> EN[Enrich: fetch the Reddit post body<br/>and the parent of an X reply]
-    EN --> TG[Tag every untagged post<br/>20 per Claude call]
-    TG --> AL[Alert: Slack message for each<br/>complaint, question, problem, lead,<br/>competitor, and each outsider brand mention]
-    AL --> HV[Harvest engagers of alerted posts<br/>X: repliers, reposters<br/>LinkedIn: reactions, comments]
-    HV --> MN{7 am and not<br/>sent yet today?}
-    MN -- yes --> MS[Send the morning note]
-    MN -- no --> E([Tick ends])
-    MS --> E
-    STOP --> TG
+flowchart LR
+    C{Under the<br/>daily cap?} -- yes --> P[Poll<br/>X every tick,<br/>rest hourly]
+    C -- no --> T
+    P --> D[Dedupe<br/>+ enrich] --> T[Tag<br/>20 per call] --> A[Alert<br/>Slack + draft] --> H[Harvest<br/>engagers] --> M[7 am?<br/>morning note]
 ```
 
 **Poll.** X brand terms are searched every tick, because that is where a complaint about you shows up fastest.
@@ -334,19 +321,16 @@ uv run python -m listening init
 $0.01 of Treg and one Sonnet call, and ends with a working brand file.
 
 ```mermaid
-flowchart TD
-    S1[1 Check the machine<br/>claude CLI or ANTHROPIC_API_KEY] --> S2[2 Keys<br/>Treg, Slack, TypeSafe<br/>typed without echo, saved to .env]
-    S2 --> S3[3 Brand<br/>name + website<br/>homepage read, X handle found in its links]
-    S3 --> S4[4 Sonnet drafts the brand file<br/>what you sell, spellings, competitors,<br/>pain words, subreddits]
-    S4 --> S5[5 Review<br/>each list shown<br/>Enter keeps, or type a replacement]
-    S5 --> S6[6 Test searches<br/>one per platform<br/>real posts, real cost]
-    S6 --> S7[7 Watchlist<br/>X search of the pain words<br/>pick from the most-followed authors]
-    S7 --> S8[8 Cap and write<br/>daily cap, alert window<br/>brands/name.toml written, Slack test line]
-    S8 --> S9{9 First tick?}
-    S9 -- send --> A[Alerts to Slack]
-    S9 -- print --> B[Alerts in the terminal]
-    S9 -- no --> C[Skip]
-    A & B & C --> N[Next steps printed:<br/>launchd command, cloud checklist,<br/>with your paths and brand filled in]
+flowchart TB
+    subgraph r1[" "]
+        direction LR
+        S1[1 Check<br/>machine] --> S2[2 Keys<br/>to .env] --> S3[3 Brand<br/>name + site] --> S4[4 Sonnet<br/>drafts file] --> S5[5 You<br/>review]
+    end
+    subgraph r2[" "]
+        direction LR
+        S6[6 Test<br/>searches] --> S7[7 Pick<br/>watchlist] --> S8[8 Write file<br/>+ Slack test] --> S9[9 First tick<br/>send / print / skip]
+    end
+    r1 --> r2
 ```
 
 | Step | You give | It does | Outside calls |
