@@ -319,11 +319,8 @@ CLI logged in to a Claude subscription (or an `ANTHROPIC_API_KEY`).
 
 1. A **Treg API key** from [treg.to](https://treg.to).
 2. A **Slack incoming webhook** for the channel that should get alerts (Slack: Apps, Incoming Webhooks, Add to channel).
-3. Your **brand spellings** and X handle.
-4. Up to **five competitor names**.
-5. The **pain words** your buyer uses when things go wrong ("landing in spam", "email warmup").
-6. **Ten to twenty people** worth watching, as X handles or LinkedIn profile slugs. Optional.
-7. A **TypeSafe key** for Jev. Optional but recommended: it cuts Sonnet usage by about 80%.
+3. Your **brand name and website**. The wizard works out the rest: spellings, handle, competitors, pain words, subreddits.
+4. A **TypeSafe key** for Jev. Optional but recommended: it cuts Sonnet usage by about 80%.
 
 ### Steps
 
@@ -333,14 +330,40 @@ uv sync
 uv run python -m listening init
 ```
 
-`init` walks you through nine steps and writes everything itself. It asks for the Treg key and Slack webhook (saved to
-`.env`, never shown), then your brand name and website. It reads the homepage, finds your X handle from the site's
-links, and has Sonnet draft the brand file: what you sell, brand spellings, competitors, pain words, subreddits. You
-review each list (Enter keeps it, or type a replacement). It then runs one search per platform so you see real posts
-and the real cost, searches your pain words on X and lets you pick a watchlist from the most-followed people already
-talking about the problem, asks for the daily spend cap, writes `brands/<name>.toml`, sends one test line to Slack,
-and offers to run the first tick. It ends by printing the launchd command and the cloud checklist with your paths and
-brand filled in. About $0.01 of Treg and one Sonnet call.
+`init` is a nine-step wizard. Every prompt has a default; Enter accepts it. It takes about ten minutes, costs about
+$0.01 of Treg and one Sonnet call, and ends with a working brand file.
+
+```mermaid
+flowchart TD
+    S1[1 Check the machine<br/>claude CLI or ANTHROPIC_API_KEY] --> S2[2 Keys<br/>Treg, Slack, TypeSafe<br/>typed without echo, saved to .env]
+    S2 --> S3[3 Brand<br/>name + website<br/>homepage read, X handle found in its links]
+    S3 --> S4[4 Sonnet drafts the brand file<br/>what you sell, spellings, competitors,<br/>pain words, subreddits]
+    S4 --> S5[5 Review<br/>each list shown<br/>Enter keeps, or type a replacement]
+    S5 --> S6[6 Test searches<br/>one per platform<br/>real posts, real cost]
+    S6 --> S7[7 Watchlist<br/>X search of the pain words<br/>pick from the most-followed authors]
+    S7 --> S8[8 Cap and write<br/>daily cap, alert window<br/>brands/name.toml written, Slack test line]
+    S8 --> S9{9 First tick?}
+    S9 -- send --> A[Alerts to Slack]
+    S9 -- print --> B[Alerts in the terminal]
+    S9 -- no --> C[Skip]
+    A & B & C --> N[Next steps printed:<br/>launchd command, cloud checklist,<br/>with your paths and brand filled in]
+```
+
+| Step | You give | It does | Outside calls |
+|---|---|---|---|
+| 1 | nothing | Checks Sonnet can run: `claude` CLI on a subscription, or an API key in `.env`. Loads an existing `.env`. | none |
+| 2 | Treg key, Slack webhook, TypeSafe key (optional) | Saves each to `.env`. Skips any already set. Never prints a value. | none |
+| 3 | brand name, website URL | Fetches the homepage, strips it to text, finds X, LinkedIn and Reddit links. Proposes the X handle. | 1 HTTP fetch |
+| 4 | nothing | Sonnet drafts `what`, `brand_terms`, `brand_patterns`, context words, up to 5 `competitors`, `also_competitors`, 5 to 8 `pain_words`, `reddit_subreddits`. Subreddits linked from the site are added. | 1 Sonnet call |
+| 5 | Enter, or a new comma-separated list per field | Replaces any list you retype. Caps competitors at five. | none |
+| 6 | nothing | Searches the brand term on X, LinkedIn and Reddit. Prints count, three sample posts and the cost from the ledger. A failed platform is reported and skipped. | 3 Treg searches |
+| 7 | numbers to pick, LinkedIn slugs | One X search over all pain words; the ten most-followed authors are offered. Display names from a router fallback are filtered out. | 1 Treg search |
+| 8 | daily cap (1.50), alert window (14) | Writes `brands/<name>.toml`, re-reads it to prove it parses, refuses to overwrite without `yes`, sends one Slack line. | 1 Slack post |
+| 9 | send / print / no | Runs a full tick. A fresh database holds up to 14 days of posts and may alert 20 to 60 times, so `print` is the default. | a normal tick |
+
+A bad answer never crashes the wizard: a non-number at the cap prompt falls back to the default, a website that blocks
+bots leaves Sonnet working from the name, a failed search is printed and skipped. Stopping early writes nothing to
+`brands/`; keys already typed stay in `.env`.
 
 Then, any time:
 
