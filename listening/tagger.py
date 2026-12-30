@@ -51,14 +51,14 @@ Then give exactly one tag:
 - complaint: a buyer is unhappy with {cfg['name']} or reports a problem with it
 - question: a buyer asks a how-to that {cfg['name']} could answer: setup, deliverability, warmup, suspensions, how it works (not which provider to pick: that is lead)
 - praise: someone recommends or thanks {cfg['name']}
-- problem: a buyer describes a deliverability problem in their own cold email operation (mailboxes or domains suspended, burned or blocklisted, landing in spam, warmup not working, bounces, a low deliverability score) without asking for anything. It counts even when told as a lesson or with a fix under way: a buyer who just hit this is about to buy or rebuild domains and mailboxes
+- problem: a buyer's post is about a deliverability problem in their own cold email operation (mailboxes or domains suspended, burned or blocklisted, landing in spam, warmup not working, bounces, a low deliverability score) that is still open, with the fix at most under way, and asks for nothing. It counts even when told as a lesson: a buyer who just hit this is about to buy or rebuild domains and mailboxes. Not problem: a solved problem from the past, told with its cause and fix as advice to readers, or spam mentioned in passing in a post about something else; both are trend
 - lead: a buyer asks which mailbox, domain or warmup provider to pick, or says they intend to buy, switch or add mailboxes or domains, for their own cold email operation
 - competitor: a buyer compares providers, asks about switching, or complains about a competitor
 - trend: industry news or observation with no reply to make, including competitor marketing, launches, events and staff posts, and provider announcements
 - noise: unrelated, spam, job ads, link-only, {cfg['name']}'s own staff or brand account, sellers and affiliates
 
 Provider staff and sellers are never lead, question, problem or competitor: tag them trend or noise.
-A buyer who shares results, numbers or a lesson learned, with no deliverability problem of their own, no ask and no intent to buy, is trend.
+A buyer who shares results, numbers, a solved problem or a lesson learned, with no open deliverability problem of their own, no ask and no intent to buy, is trend.
 A buyer who paused sending, or bought, replaced or is warming domains or mailboxes after landing in spam, is lead: they are setting up new infrastructure now, even when the post reads as a lesson.
 A buyer or agency that names {cfg['name']} in its own stack, recommends it, or describes using it is praise, never noise.
 reason: one short sentence that names who is writing and why the tag. is_lead: true only when the author is a buyer with the problem or in the market.

@@ -183,7 +183,7 @@ flowchart TD
 |---|---|---|
 | **complaint** | A buyer is unhappy with the brand or reports a problem with it | Alert + draft |
 | **question** | A buyer asks a how-to the brand could answer (setup, warmup, suspensions, deliverability) | Alert + draft |
-| **problem** | A buyer describes a deliverability problem in their own operation without asking anything: inboxes suspended, landing in spam, warmup not working. Counts even when told as a lesson or with a fix under way | Alert + draft |
+| **problem** | A buyer's post is about a deliverability problem in their own operation that is still open, and asks nothing: inboxes suspended, landing in spam, warmup not working. Counts even when told as a lesson, as long as the fix is at most under way | Alert + draft |
 | **lead** | A buyer asks which provider to pick, or says they will buy, switch or add inboxes or domains. Also a buyer who paused, bought or is warming new domains after landing in spam | Alert + draft |
 | **competitor** | A buyer compares providers, asks about switching, or complains about a competitor | Alert + draft |
 | **praise** | Someone recommends or thanks the brand, or names it in their stack | Mention if it names the brand |
@@ -197,8 +197,10 @@ Rules that took real mistakes to learn, now written into the prompt:
 - **A brand mention is never noise.** If the text names the brand and the author is not staff and not pushing an
   affiliate link, it reaches Slack, as an alert or as a mention. A spelling that also means something else
   ("inbox kit" is also vape kits and model kits) counts only when a cold-email word sits next to it.
-- **A lesson about spam is still a lead.** Someone who writes "we burned 12 domains, here is what we learned" is
-  about to buy new ones. Domain warm-up takes weeks, so this is the moment to be in the conversation.
+- **A lesson about spam is still a lead, a solved one is not.** Someone who writes "we burned 12 domains, here is
+  what we learned" is about to buy new ones. Domain warm-up takes weeks, so this is the moment to be in the
+  conversation. But a post that tells a past problem with its cause and fix already in place, as advice to readers,
+  is `trend`: the author is teaching, not buying. So is spam mentioned in passing in a post about something else.
 - **Staff and sellers never alert.** However good the post, a competitor's founder is not a lead. Your own founders
   go in the brand file's `staff` list: the model once called a founder's launch post "seller praise" and it reached
   Slack as a mention. A name or handle on that list is always `provider_staff`, whatever the model says.
